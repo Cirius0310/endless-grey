@@ -18,6 +18,9 @@ export function createMenu({ player, world, solids, renderer, scene, camera, deb
   const sound = document.getElementById('set-sound');
   const grain = document.getElementById('set-grain');
   const grainVal = document.getElementById('set-grain-val');
+  const shadows = document.getElementById('set-shadows');
+  const sun = document.getElementById('set-sun');
+  const sunVal = document.getElementById('set-sun-val');
 
   let visible = true;
   let locked = false;
@@ -29,6 +32,10 @@ export function createMenu({ player, world, solids, renderer, scene, camera, deb
     sound.checked = !audio.isMuted();
     grain.value = String(world.grainMult);
     grainVal.textContent = `x${world.grainMult.toFixed(2)}`;
+    const s = debugApi.stats();
+    shadows.checked = s.shadows;
+    sun.value = String(s.sun.elevation);
+    sunVal.textContent = `${s.sun.elevation}°`;
   }
 
   function show(paneName = 'main') {
@@ -76,6 +83,16 @@ export function createMenu({ player, world, solids, renderer, scene, camera, deb
     const v = Number(grain.value);
     world.setGrain(v);
     grainVal.textContent = `x${v.toFixed(2)}`;
+  });
+
+  shadows.addEventListener('change', () => {
+    debugApi.setShadows(shadows.checked); // persists {shadows}
+  });
+
+  sun.addEventListener('input', () => {
+    const el = Number(sun.value);
+    debugApi.setSun(null, el); // keeps azimuth, persists {sunAz, sunEl}
+    sunVal.textContent = `${el}°`;
   });
 
   // The shot harness (?ui=0) gets the world directly, no menu in the way.

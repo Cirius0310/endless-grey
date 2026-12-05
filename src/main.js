@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createWorld } from './world.js';
+import { createLighting } from './lighting.js';
 import { Player, PLAYER_DEFAULTS, PLAYER_RADIUS } from './player.js';
 import { createDebug } from './debug.js';
 import { createSolids } from './solids.js';
@@ -31,11 +32,12 @@ const camera = new THREE.PerspectiveCamera(
 camera.rotation.order = 'YXZ';
 
 const world = createWorld(scene);
+const lighting = createLighting({ scene, renderer });
 const solids = createSolids(scene);
 const player = new Player(camera, canvas);
-const debug = createDebug({ renderer, player, world, solids });
+const debug = createDebug({ renderer, player, world, solids, lighting });
 const ui = createUI({ renderer, scene, camera, debugApi: debug.api });
-const devconsole = createDevConsole({ player, world, solids, debugApi: debug.api, uiApi: ui });
+const devconsole = createDevConsole({ player, world, solids, lighting, debugApi: debug.api, uiApi: ui });
 const menu = createMenu({ player, world, solids, renderer, scene, camera, debugApi: debug.api, uiApi: ui, consoleApi: devconsole });
 player.canLock = () => !devconsole.visible; // console owns the mouse while open
 
@@ -54,6 +56,8 @@ const saved = loadSettings();
 if (saved.sens != null) player.setSensMult(saved.sens);
 if (saved.bob != null) player.headBob = !!saved.bob;
 if (saved.muted != null) audio.setMuted(saved.muted);
+if (saved.shadows != null) lighting.setShadows(saved.shadows);
+if (saved.sunAz != null || saved.sunEl != null) lighting.setSun(saved.sunAz, saved.sunEl);
 player.onStep = (running) => audio.footstep(running);
 // AudioContext can only start after a user gesture (autoplay policy).
 document.addEventListener('pointerdown', () => audio.ensureAudio());
@@ -99,6 +103,7 @@ renderer.setAnimationLoop(() => {
   player.update(dt);
   solids.resolve(player.position, PLAYER_RADIUS);
   world.follow(player.position);
+  lighting.update(player.position, solids.count);
   renderer.render(scene, camera);
   debug.tick(dt);
   ui.tick(dt);
@@ -109,4 +114,4 @@ renderer.setAnimationLoop(() => {
   }
 });
 // Internal hook for headless debugging (scripts/shot.js --eval).
-window.__dev = { renderer, scene, camera, player, world, solids, menu, console: devconsole };
+window.__dev = { renderer, scene, camera, player, world, lighting, solids, menu, console: devconsole };

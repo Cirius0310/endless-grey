@@ -12,7 +12,7 @@ import * as THREE from 'three';
 export function createSolids(scene) {
   const colliders = [];
   const meshes = [];
-  const material = new THREE.MeshBasicMaterial({ color: 0x8a8a8a });
+  const material = new THREE.MeshLambertMaterial({ color: 0x8a8a8a });
 
   const api = {
     get count() {
@@ -29,6 +29,8 @@ export function createSolids(scene) {
       const geo = new THREE.BoxGeometry(w, h, d);
       const mesh = new THREE.Mesh(geo, material);
       mesh.position.set(cx, h / 2, cz);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
       mesh.updateMatrix();
       mesh.matrixAutoUpdate = false;
       scene.add(mesh);

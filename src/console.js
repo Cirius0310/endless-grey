@@ -1,3 +1,5 @@
+import * as THREE from 'three';
+
 /**
  * In-page developer console — backquote (`) or the panel's "con" button.
  *
@@ -11,7 +13,7 @@
  * log shows everything typed here.
  */
 
-export function createDevConsole({ player, world, solids, debugApi, uiApi }) {
+export function createDevConsole({ player, world, solids, lighting, debugApi, uiApi }) {
   const el = document.getElementById('console');
   const out = document.getElementById('console-out');
   const input = document.getElementById('console-in');
@@ -197,6 +199,42 @@ export function createDevConsole({ player, world, solids, debugApi, uiApi }) {
         const f = flag(args, 0);
         debugApi.setHeadBob(f ?? !debugApi.stats().headBob);
         print(`bob ${debugApi.stats().headBob ? 'on' : 'off'}`);
+      },
+    },
+    light: {
+      usage: 'shadows on|off | map 512..4096 | filter basic|pcf|soft | sun az el | int sun hemi',
+      desc: 'sun + shadow controls',
+      run(args) {
+        const sub = (args[0] ?? '').toLowerCase();
+        const s = debugApi.stats();
+        if (sub === 'shadows') {
+          const f = flag(args, 1);
+          debugApi.setShadows(f ?? !s.shadows);
+          print(`shadows ${debugApi.stats().shadows ? 'on' : 'off'}`);
+        } else if (sub === 'map') {
+          debugApi.setShadowMap(needNum(args, 1, 'size'));
+          print(`shadow map ${debugApi.stats().shadowMap}`);
+        } else if (sub === 'filter') {
+          const t = (args[1] ?? '').toLowerCase();
+          const map = { basic: THREE.BasicShadowMap, pcf: THREE.PCFShadowMap, soft: THREE.PCFSoftShadowMap };
+          if (!(t in map)) throw new Error('filter: expected basic|pcf|soft');
+          lighting.setFilter(map[t]);
+          print(`shadow filter ${t}`);
+        } else if (sub === 'sun') {
+          const az = args[1] !== undefined ? needNum(args, 1, 'az') : null;
+          const el = args[2] !== undefined ? needNum(args, 2, 'el') : null;
+          lighting.setSun(az, el);
+          const d = lighting.sunDir;
+          print(`sun az ${d.azimuth} el ${d.elevation}`);
+        } else if (sub === 'int') {
+          lighting.setIntensities(
+            args[1] !== undefined ? needNum(args, 1, 'sun') : null,
+            args[2] !== undefined ? needNum(args, 2, 'hemi') : null
+          );
+          print(`intensity sun ${lighting.sun.intensity} hemi ${lighting.hemi.intensity}`);
+        } else {
+          print('light shadows on|off | map N | filter basic|pcf|soft | sun az el | int sun hemi');
+        }
       },
     },
     shot: {

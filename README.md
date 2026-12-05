@@ -40,6 +40,7 @@ way while the console owns the mouse.
 | `sound on\|off`     | footstep sound                                 |
 | `grain x`           | ground grain multiplier                        |
 | `bob on\|off`       | head bob                                       |
+| `light …`           | sun + shadow controls (see below)              |
 | `shot`              | save screenshot + debug log                    |
 | `rec`               | start/stop perf recording                      |
 | `js <code>`         | run JS with `__dev` and `DEBUG` in scope       |
@@ -56,12 +57,45 @@ blurred world) offers **Start** and **Settings**.
 - **Start** hides the menu and requests pointer lock (the click counts as the
   user gesture the lock needs).
 - **Settings** swaps in a pane with mouse sensitivity, head bob, footstep
-  sound and ground grain — the same controls as the hotkeys/`DEBUG` API, so
-  everything persists to localStorage the same way.
+  sound, ground grain, shadows on/off and sun elevation — the same controls as
+  the hotkeys/`DEBUG` API, so everything persists to localStorage the same way.
 - **Pause**: pressing Esc (or losing pointer lock any other way) brings the
   menu back; held keys are released and velocity zeroed so you don't drift.
 - `?ui=0` (the shot harness) skips the menu entirely and drops straight into
   the world, keeping screenshots deterministic.
+
+## Lighting & shadows
+
+`src/lighting.js` is the project's light rig and shadow strategy — the cheapest
+*real* shadow system three.js supports, built instancing-ready:
+
+- **One shadow-casting sun + one hemisphere fill.** Forward cost scales with
+  lights × fragments, so two lights is the floor (hemisphere is nearly free);
+  each shadow-casting light adds one caster pass + one receiver lookup, so we
+  keep exactly one.
+- **Fitted, snapped, throttled shadow camera.** The ortho shadow volume is
+  fitted tight to the visible region around the player (~70 m, not the world),
+  snapped to the shadow-map texel grid so it never shimmers, and updated only
+  when you cross a texel step or solids change (`shadowMap.autoUpdate = false`
+  + `needsUpdate` on move). Standing still costs **zero** shadow draw calls;
+  walking adds exactly one caster pass per caster group.
+- **PCF filtering** (4-tap) at a 2048² map by default — soft-ish edges without
+  the extra blur passes of `PCFSoftShadowMap` or the bleeding of `VSM`.
+- The ground is a `MeshLambertMaterial` (lit, shadow-receiving) with the
+  procedural grain + grid injected via `onBeforeCompile`, so it keeps its one
+  draw call while now reacting to light. Boxes cast and receive.
+
+Tune it live with the **`light`** console command or the settings pane:
+
+```
+light shadows on|off        master shadow toggle
+light map 512..4096         shadow-map resolution
+light filter basic|pcf|soft shadow filtering
+light sun <az> <el>         sun direction (degrees)
+light int <sun> <hemi>      light intensities
+```
+
+Shadows on/off and sun elevation persist to localStorage with the rest.
 
 ## Controls & feel
 
@@ -103,9 +137,13 @@ A small center crosshair is always on (hidden together with the panel via
 ## Performance
 
 - 1 draw call for the ground (2 with the sky-gradient background quad):
-  unlit `ShaderMaterial` carrying the procedural grain, the optional grid and
-  linear fog in one pass. No lights, no shadows, no post-processing, pixel
-  ratio clamped to 2, delta-time clamped so tab switches never teleport you.
+  a `MeshLambertMaterial` carrying the procedural grain, the optional grid and
+  linear fog in one pass (injected via `onBeforeCompile`). No post-processing,
+  pixel ratio clamped to 2, delta-time clamped so tab switches never teleport
+  you.
+- Shadows add a caster pass only while moving: standing still is 2–3 draw
+  calls total; walking with boxes adds one caster pass per caster group (one
+  for a single box, still one once instanced). See *Lighting & shadows*.
 - The sky is a 1×256 equirect gradient whose v=0.5 row is exactly the fog
   colour, so ground and sky meet seamlessly at any yaw.
 - The ground shader adds world-locked value-noise mottling (±6%, two octaves,
@@ -116,17 +154,20 @@ A small center crosshair is always on (hidden together with the panel via
 ## Tests
 
 `npm test` runs the headless regression suite (`scripts/test.js`) against real
-Chrome: 39 assertions covering movement math (walk/run/diagonal speeds, axis
+Chrome: 45 assertions covering movement math (walk/run/diagonal speeds, axis
 directions, yaw-only movement, braking), camera (look signs, pitch clamp,
 sensitivity hotkeys + clamps, FOV kick), collision (head-on stop, wall slide,
 non-penetration invariant, inside-box escape, corridor gap, empty-world
-baseline), menu (shows on load, Start hides it, settings pane controls apply
-and persist, pause re-shows it, `?ui=0` skips it), console (opens on
-backquote, typing is inert to the game, box/clear/tp/pos/help/js commands,
-history, Start closes it), UI toggles, localStorage
-persistence, query params, static-server routing and traversal safety, the
-screenshot/perf-recorder endpoints, window resize, a 20-second walking soak
-(fps, steps, heap), and zero uncaught page errors across the whole run.
+baseline), lighting/shadows (sun casts, ground + boxes receive/cast, shadow
+toggle, map-size clamp, sun direction, `light` console group, draw-call budget
+with the shadow pass), menu (shows on load, Start hides it, settings pane
+controls apply and persist — including shadows + sun — pause re-shows it,
+`?ui=0` skips it), console (opens on backquote, typing is inert to the game,
+box/clear/tp/pos/help/js commands, history, Start closes it), UI toggles,
+localStorage persistence, query params, static-server routing and traversal
+safety, the screenshot/perf-recorder endpoints, window resize, a 20-second
+walking soak (fps, steps, heap), and zero uncaught page errors across the
+whole run.
 
 Exits non-zero on any failure. Uses its own server on port 8097
 (`TEST_PORT=…` to change) so it never collides with a dev server. Verified
@@ -188,10 +229,11 @@ sparkline with 60/30 fps guide lines (redrawn every frame while visible).
 | `DEBUG.walkFor(seconds, {run})` | hold W for N s, returns `{distance, avgSpeed}` |
 | `DEBUG.setSpeeds({walk, run})` | retune speeds live |
 | `DEBUG.setHeadBob(on)` / `DEBUG.setGrid(on)` / `DEBUG.setHud(on)` | toggles |
+| `DEBUG.setShadows(on)` / `DEBUG.setShadowMap(n)` / `DEBUG.setSun(az, el)` | lighting |
 | `DEBUG.screenshot()` / `DEBUG.startRec()` / `DEBUG.stopRec()` | panel actions |
 
-`window.__dev` exposes `{renderer, scene, camera, player, world}` for deeper
- poking from `--eval`.
+`window.__dev` exposes `{renderer, scene, camera, player, world, lighting,
+solids, menu, console}` for deeper poking from `--eval`.
 
 ## Screenshots & scripted actions (headless)
 
@@ -214,7 +256,8 @@ Flags: `--url --w --h --tp x,z --look yaw,pitch --walk s --run --wait ms
 ```
 index.html          page, import map, HUD/hint/panel DOM
 src/main.js         renderer + loop + wiring + query params
-src/world.js        ground quad, shader (grid + fog), endless follow
+src/world.js        ground quad, lit shader (grid + fog), endless follow
+src/lighting.js     sun + hemisphere, fitted/snapped/throttled shadow camera
 src/solids.js       static AABB colliders + circle resolution (city step 1)
 src/menu.js         title menu: Start / Settings pane / pause-on-unlock
 src/console.js      developer console: command language + history + tab-completion

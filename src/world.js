@@ -12,72 +12,10 @@ export const WORLD = {
   grainAmount: 0.06, // ±6% luminance mottling — the motion cue while walking
 };
 
-// The ground is a single quad with a tiny shader: flat colour + optional
-// procedural grid + linear fog into the sky colour. One draw call, no lights,
-// no z-fighting (the grid modulates the ground colour instead of floating
-// above it), and AA grid lines via fwidth.
-const VERT = /* glsl */ `
-  varying vec3 vWorld;
-  varying float vDepth;
-  void main() {
-    vec4 wp = modelMatrix * vec4(position, 1.0);
-    vWorld = wp.xyz;
-    vec4 mv = viewMatrix * wp;
-    vDepth = -mv.z;
-    gl_Position = projectionMatrix * mv;
-  }
-`;
-
-const FRAG = /* glsl */ `
-  uniform vec3 uGround;
-  uniform vec3 uGrid;
-  uniform vec3 uFog;
-  uniform float uFogNear;
-  uniform float uFogFar;
-  uniform float uCell;
-  uniform float uGridOn;
-  uniform float uNoise;
-  varying vec3 vWorld;
-  varying float vDepth;
-
-  float hash12(vec2 p) {
-    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-    p3 += dot(p3, p3.yzx + 33.33);
-    return fract((p3.x + p3.y) * p3.z);
-  }
-
-  float vnoise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    return mix(
-      mix(hash12(i), hash12(i + vec2(1.0, 0.0)), f.x),
-      mix(hash12(i + vec2(0.0, 1.0)), hash12(i + vec2(1.0, 1.0)), f.x),
-      f.y
-    );
-  }
-
-  void main() {
-    vec3 col = uGround;
-    // World-locked mottling: two noise octaves (~1.8m and ~11m cells) give the
-    // eye a speed reference while walking. Fades out before the fog hides it,
-    // so distant cells never alias.
-    float n = vnoise(vWorld.xz * 0.55) * 0.6 + vnoise(vWorld.xz * 0.09) * 0.4;
-    float fade = 1.0 - smoothstep(30.0, 140.0, vDepth);
-    col *= 1.0 + (n - 0.5) * uNoise * fade;
-    if (uGridOn > 0.5) {
-      vec2 c = vWorld.xz / uCell;
-      vec2 g = abs(fract(c - 0.5) - 0.5) / fwidth(c);
-      float line = 1.0 - min(min(g.x, g.y), 1.0);
-      float fade = 1.0 - smoothstep(60.0, 240.0, vDepth); // kill moire near the horizon
-      col = mix(col, uGrid, line * fade * 0.85);
-    }
-    float fog = clamp((vDepth - uFogNear) / (uFogFar - uFogNear), 0.0, 1.0);
-    gl_FragColor = vec4(mix(col, uFog, fog), 1.0);
-    #include <colorspace_fragment>
-  }
-`;
-
+// The ground is a single quad. It uses MeshLambertMaterial (lit by the sun +
+// hemisphere, receives shadows) with the procedural grain + optional grid
+// injected via onBeforeCompile, so it keeps its one draw call while now
+// reacting to light and casting/receiving shadows like every other surface.
 export function createWorld(scene) {
   // Vertical sky gradient as an equirect texture: v=0.5 lands exactly on the
   // horizon, so it meets the fog colour seamlessly at any yaw.
@@ -98,20 +36,74 @@ export function createWorld(scene) {
   scene.background = sky;
   scene.fog = new THREE.Fog(WORLD.horizonColor, WORLD.fogNear, WORLD.fogFar);
 
-  const material = new THREE.ShaderMaterial({
-    vertexShader: VERT,
-    fragmentShader: FRAG,
-    uniforms: {
-      uGround: { value: new THREE.Color(WORLD.groundColor) },
-      uGrid: { value: new THREE.Color(WORLD.gridColor) },
-      uFog: { value: new THREE.Color(WORLD.horizonColor) },
-      uFogNear: { value: WORLD.fogNear },
-      uFogFar: { value: WORLD.fogFar },
-      uCell: { value: WORLD.gridCell },
-      uGridOn: { value: 0 },
-      uNoise: { value: WORLD.grainAmount },
-    },
+  const uniforms = {
+    uGrid: { value: new THREE.Color(WORLD.gridColor) },
+    uCell: { value: WORLD.gridCell },
+    uGridOn: { value: 0 },
+    uNoise: { value: WORLD.grainAmount },
+  };
+
+  const material = new THREE.MeshLambertMaterial({
+    color: WORLD.groundColor,
+    fog: true,
   });
+
+  // Inject the grain + grid into the lit fragment shader. vWorldPosition and
+  // vFogDepth are provided by three's fog chunk (FOG_EXP2 off -> linear).
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWorld;')
+      .replace(
+        '#include <fog_vertex>',
+        '#include <fog_vertex>\nvWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;'
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vWorld;
+        uniform vec3 uGrid;
+        uniform float uCell;
+        uniform float uGridOn;
+        uniform float uNoise;
+        float hash12(vec2 p) {
+          vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+          p3 += dot(p3, p3.yzx + 33.33);
+          return fract((p3.x + p3.y) * p3.z);
+        }
+        float vnoise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(hash12(i), hash12(i + vec2(1.0, 0.0)), f.x),
+            mix(hash12(i + vec2(0.0, 1.0)), hash12(i + vec2(1.0, 1.0)), f.x),
+            f.y
+          );
+        }`
+      )
+      .replace(
+        '#include <colorspace_fragment>',
+        `
+        // World-locked mottling: two noise octaves (~1.8m and ~11m cells) give
+        // the eye a speed reference while walking. Fades out before the fog hides
+        // it, so distant cells never alias.
+        {
+          float fade = 1.0 - smoothstep(30.0, 140.0, vFogDepth);
+          float n = vnoise(vWorld.xz * 0.55) * 0.6 + vnoise(vWorld.xz * 0.09) * 0.4;
+          gl_FragColor.rgb *= 1.0 + (n - 0.5) * uNoise * fade;
+          if (uGridOn > 0.5) {
+            vec2 gc = vWorld.xz / uCell;
+            vec2 g = abs(fract(gc - 0.5) - 0.5) / fwidth(gc);
+            float line = 1.0 - min(min(g.x, g.y), 1.0);
+            float lfade = 1.0 - smoothstep(60.0, 240.0, vFogDepth); // kill moire
+            gl_FragColor.rgb = mix(gl_FragColor.rgb, uGrid, line * lfade * 0.85);
+          }
+        }
+        #include <colorspace_fragment>`
+      );
+  };
 
   const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(WORLD.groundSize, WORLD.groundSize),
@@ -119,6 +111,7 @@ export function createWorld(scene) {
   );
   ground.rotation.x = -Math.PI / 2;
   ground.matrixAutoUpdate = false;
+  ground.receiveShadow = true; // the ground catches building shadows
   ground.updateMatrix();
   scene.add(ground);
 
@@ -135,12 +128,12 @@ export function createWorld(scene) {
     },
     setGrid(on) {
       gridOn = !!on;
-      material.uniforms.uGridOn.value = gridOn ? 1 : 0;
+      uniforms.uGridOn.value = gridOn ? 1 : 0;
     },
     /** Scale the ground mottling; 0 disables it. */
     setGrain(mult) {
       grainMult = Math.min(3, Math.max(0, mult));
-      material.uniforms.uNoise.value = WORLD.grainAmount * grainMult;
+      uniforms.uNoise.value = WORLD.grainAmount * grainMult;
     },
     follow(pos) {
       // ride along with the player so the expanse never ends

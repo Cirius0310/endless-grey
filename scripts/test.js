@@ -286,16 +286,96 @@ await test('footstep counter advances only while moving', async () => {
   return during > before && after === during ? true : { before, during, after };
 });
 
-await test('draw calls stay minimal (<=2 plain, <=3 with a box)', async () => {
+await test('draw calls stay minimal (<=2 plain, <=3 boxed, <=4 while moving)', async () => {
   const plain = await ev(() => DEBUG.stats().drawCalls);
   const boxed = await ev(async () => {
     __dev.solids.addBox(0, -8, 4, 2, 3);
-    await new Promise((r) => setTimeout(r, 120)); // let frames render the box
+    await new Promise((r) => setTimeout(r, 300)); // let the shadow map settle
     const d = DEBUG.stats().drawCalls;
+    return d;
+  });
+  // while walking the shadow caster pass is live: one extra draw call, not more
+  const moving = await ev(async () => {
+    DEBUG.teleport(0, 20); // open ground, so the shadow map actually updates
+    DEBUG.press('KeyW');
+    await new Promise((r) => setTimeout(r, 700));
+    const d = DEBUG.stats().drawCalls;
+    DEBUG.releaseAll();
+    await new Promise((r) => setTimeout(r, 300));
     DEBUG.clearSolids();
     return d;
   });
-  return plain <= 2 && boxed <= 3 ? true : { plain, boxed };
+  return plain <= 2 && boxed <= 3 && moving <= 4 ? true : { plain, boxed, moving };
+});
+
+// ============================ lighting / shadows ==============================
+await test('shadow rig: sun casts, ground + box receive/cast', async () => {
+  const r = await ev(() => {
+    DEBUG.clearSolids();
+    const c = __dev.solids.addBox(0, -8, 4, 2, 3);
+    const ground = __dev.world.ground;
+    // find the box mesh in the scene
+    let boxMesh = null;
+    __dev.scene.traverse((o) => { if (o.isMesh && o.geometry?.type === 'BoxGeometry') boxMesh = o; });
+    return {
+      sunCasts: __dev.lighting.sun.castShadow,
+      groundReceives: ground.receiveShadow,
+      boxCasts: boxMesh?.castShadow === true,
+      boxReceives: boxMesh?.receiveShadow === true,
+      hemi: __dev.lighting.hemi.isHemisphereLight === true,
+      autoUpdate: __dev.renderer.shadowMap.autoUpdate,
+    };
+  });
+  await ev(() => DEBUG.clearSolids());
+  return r.sunCasts && r.groundReceives && r.boxCasts && r.boxReceives && r.hemi && r.autoUpdate === false ? true : r;
+});
+
+await test('DEBUG.setShadows toggles sun.castShadow and stats', async () => {
+  const on = await ev(() => { DEBUG.setShadows(false); return { stat: DEBUG.stats().shadows, cast: __dev.lighting.sun.castShadow }; });
+  const off = await ev(() => { DEBUG.setShadows(true); return { stat: DEBUG.stats().shadows, cast: __dev.lighting.sun.castShadow }; });
+  return on.stat === false && on.cast === false && off.stat === true && off.cast === true ? true : { on, off };
+});
+
+await test('shadow map size changes (clamped 256..4096)', async () => {
+  const r = await ev(() => {
+    DEBUG.setShadowMap(1024);
+    const a = DEBUG.stats().shadowMap;
+    DEBUG.setShadowMap(99999);
+    const b = DEBUG.stats().shadowMap;
+    DEBUG.setShadowMap(10);
+    const c = DEBUG.stats().shadowMap;
+    DEBUG.setShadowMap(2048);
+    return { a, b, c };
+  });
+  return r.a === 1024 && r.b === 4096 && r.c === 256 ? true : r;
+});
+
+await test('sun direction is settable and read back', async () => {
+  const r = await ev(() => {
+    DEBUG.setSun(90, 30);
+    const s = DEBUG.stats().sun;
+    DEBUG.setSun(-35, 55);
+    return s;
+  });
+  return r.azimuth === 90 && r.elevation === 30 ? true : r;
+});
+
+await test('console: light command group', async () => {
+  await ev(() => DEBUG.openConsole());
+  await page.keyboard.type('light shadows off');
+  await page.keyboard.press('Enter');
+  const off = await ev(() => DEBUG.stats().shadows);
+  await page.keyboard.type('light shadows on');
+  await page.keyboard.press('Enter');
+  const on = await ev(() => DEBUG.stats().shadows);
+  await page.keyboard.type('light map 1024');
+  await page.keyboard.press('Enter');
+  const map = await ev(() => DEBUG.stats().shadowMap);
+  await page.keyboard.type('light sun 90 30');
+  await page.keyboard.press('Enter');
+  const sun = await ev(() => DEBUG.stats().sun);
+  await ev(() => { DEBUG.closeConsole(); DEBUG.setShadowMap(2048); DEBUG.setSun(-35, 55); });
+  return off === false && on === true && map === 1024 && sun.azimuth === 90 && sun.elevation === 30 ? true : { off, on, map, sun };
 });
 
 await test('headless frame rate above 30 fps', async () => {
@@ -454,6 +534,31 @@ await test('settings pane opens, controls apply and persist', async () => {
     persisted.sensMult === 2 && persisted.muted === true ? true : { pane, applied, persisted };
 });
 
+await test('settings shadows + sun controls apply and persist', async () => {
+  await page.goto(BASE, { waitUntil: 'load' });
+  await ready();
+  await ev(() => document.getElementById('menu-settings').click());
+  const applied = await ev(() => {
+    const sh = document.getElementById('set-shadows');
+    sh.checked = false;
+    sh.dispatchEvent(new Event('change', { bubbles: true }));
+    const sun = document.getElementById('set-sun');
+    sun.value = '20';
+    sun.dispatchEvent(new Event('input', { bubbles: true }));
+    return {
+      shadows: DEBUG.stats().shadows,
+      sunEl: DEBUG.stats().sun.elevation,
+      label: document.getElementById('set-sun-val').textContent,
+    };
+  });
+  await page.reload({ waitUntil: 'load' });
+  await ready();
+  const persisted = await ev(() => DEBUG.stats());
+  await ev(() => { DEBUG.setShadows(true); DEBUG.setSun(-35, 55); });
+  return applied.shadows === false && applied.sunEl === 20 && applied.label === '20°' &&
+    persisted.shadows === false && persisted.sun.elevation === 20 ? true : { applied, persisted };
+});
+
 await test('losing pointer lock re-shows the menu (pause)', async () => {
   await page.goto(BASE, { waitUntil: 'load' });
   await ready();
@@ -559,6 +664,7 @@ await test('no uncaught page errors during the whole suite', async () =>
 await ev(() => {
   DEBUG.setSens(1); DEBUG.setMuted(false); DEBUG.setHeadBob(true);
   DEBUG.setGrid(false); DEBUG.setHud(false); DEBUG.clearSolids();
+  DEBUG.setShadows(true); DEBUG.setSun(-35, 55); DEBUG.setShadowMap(2048);
   DEBUG.teleport(0, 0); DEBUG.releaseAll();
 });
 

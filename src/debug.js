@@ -9,7 +9,7 @@ const round = (v, p = 2) => Number(v.toFixed(p));
  * Debug overlay (F3) plus the window.DEBUG API used for headless
  * screenshots and scripted actions (see scripts/shot.js).
  */
-export function createDebug({ renderer, player, world, solids }) {
+export function createDebug({ renderer, player, world, solids, lighting }) {
   const hud = document.getElementById('hud');
   const hudText = document.getElementById('hud-text');
   const spark = document.getElementById('hud-spark');
@@ -54,6 +54,12 @@ export function createDebug({ renderer, player, world, solids }) {
         solids: solids.count,
         grid: world.gridOn,
         hud: hudVisible,
+        shadows: lighting.shadowsOn,
+        shadowMap: lighting.mapSize,
+        sun: {
+          azimuth: round(lighting.sunDir.azimuth, 1),
+          elevation: round(lighting.sunDir.elevation, 1),
+        },
       };
     },
 
@@ -109,6 +115,25 @@ export function createDebug({ renderer, player, world, solids }) {
     setHud(on) {
       hudVisible = !!on;
       hud.hidden = !hudVisible;
+    },
+
+    setShadows(on) {
+      lighting.setShadows(on);
+      saveSettings({ shadows: lighting.shadowsOn });
+    },
+
+    setShadowMap(size) {
+      lighting.setMapSize(size);
+    },
+
+    setShadowFilter(type) {
+      lighting.setFilter(type);
+    },
+
+    setSun(azDeg, elDeg) {
+      lighting.setSun(azDeg, elDeg);
+      const d = lighting.sunDir;
+      saveSettings({ sunAz: d.azimuth, sunEl: d.elevation });
     },
 
     press(code, down = true) {
