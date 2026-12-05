@@ -178,5 +178,5 @@ export function createUI({ renderer, scene, camera, debugApi }) {
   });
   btnRec.addEventListener('click', () => (rec ? stopRec() : startRec()));
 
-  return { screenshot, startRec, stopRec, tick, status, get recRunning() { return !!rec; }, get hasUi() { return hasUi; } };
+  return { screenshot, startRec, stopRec, tick, status, log: (...args) => pushConsole('log', args), get recRunning() { return !!rec; }, get hasUi() { return hasUi; } };
 }

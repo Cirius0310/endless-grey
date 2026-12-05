@@ -81,6 +81,27 @@
     .menu-row input[type='range'] { width: 130px; }
     .menu-row span { width: 46px; text-align: right; color: #aaa; }
     .menu-right { justify-content: flex-end; }
+    #console {
+      position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
+      display: flex; flex-direction: column; height: 38vh; min-height: 240px;
+      background: rgba(10, 10, 10, 0.93); border-top: 1px solid rgba(255, 255, 255, 0.16);
+      font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      color: #d6d6d6;
+    }
+    #console[hidden] { display: none; }
+    #console-out { flex: 1; overflow-y: auto; padding: 8px 12px; white-space: pre-wrap; }
+    #console-out .cmd { color: #8fd48f; }
+    #console-out .err { color: #e08f8f; }
+    #console-out .info { color: #b9b9b9; }
+    #console-in-row {
+      display: flex; align-items: center; gap: 8px;
+      padding: 8px 12px; border-top: 1px solid rgba(255, 255, 255, 0.12);
+    }
+    .console-caret { color: #8fd48f; }
+    #console-in {
+      flex: 1; background: transparent; border: none; outline: none;
+      color: #eee; font: inherit; caret-color: #8fd48f;
+    }
   </style>
   <script type="importmap">
     { "imports": { "three": "./vendor/three.module.js" } }
@@ -122,11 +143,19 @@
   <canvas id="scene"></canvas>
   <div id="hud"><div id="hud-text"></div><canvas id="hud-spark" width="240" height="48"></canvas></div>
   <div id="crosshair"></div>
-  <div id="hint">Click to capture mouse &mdash; WASD move, Shift run, G grid, M sound, F3 debug overlay</div>
+  <div id="hint">Click to capture mouse &mdash; WASD move, Shift run, G grid, M sound, F3 debug overlay, ` console</div>
   <div id="panel">
     <button id="btn-shot" title="Save screenshot + debug log into shots/">shot</button>
     <button id="btn-rec" title="Start/stop recording performance metrics into shots">● rec</button>
+    <button id="btn-console" title="Open the developer console (backquote)">con</button>
     <span id="panel-status"></span>
+  </div>
+  <div id="console" hidden>
+    <div id="console-out"></div>
+    <div id="console-in-row">
+      <span class="console-caret">&gt;</span>
+      <input id="console-in" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" />
+    </div>
   </div>
   <script type="module" src="./src/main.js"></script>
 </body>

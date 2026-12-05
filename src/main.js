@@ -5,6 +5,7 @@ import { createDebug } from './debug.js';
 import { createSolids } from './solids.js';
 import { createUI } from './ui.js';
 import { createMenu } from './menu.js';
+import { createDevConsole } from './console.js';
 import * as audio from './audio.js';
 import { loadSettings } from './settings.js';
 
@@ -34,7 +35,9 @@ const solids = createSolids(scene);
 const player = new Player(camera, canvas);
 const debug = createDebug({ renderer, player, world, solids });
 const ui = createUI({ renderer, scene, camera, debugApi: debug.api });
-const menu = createMenu({ player, world, solids, renderer, scene, camera, debugApi: debug.api, uiApi: ui });
+const devconsole = createDevConsole({ player, world, solids, debugApi: debug.api, uiApi: ui });
+const menu = createMenu({ player, world, solids, renderer, scene, camera, debugApi: debug.api, uiApi: ui, consoleApi: devconsole });
+player.canLock = () => !devconsole.visible; // console owns the mouse while open
 
 // Mirror the panel actions onto the DEBUG API so scripts can drive them too.
 debug.api.screenshot = ui.screenshot;
@@ -42,6 +45,9 @@ debug.api.startRec = ui.startRec;
 debug.api.stopRec = ui.stopRec;
 debug.api.showMenu = menu.show;
 debug.api.hideMenu = menu.hide;
+debug.api.openConsole = devconsole.open;
+debug.api.closeConsole = devconsole.close;
+debug.api.toggleConsole = devconsole.toggle;
 
 // Persisted settings + footstep audio wiring.
 const saved = loadSettings();
@@ -103,4 +109,4 @@ renderer.setAnimationLoop(() => {
   }
 });
 // Internal hook for headless debugging (scripts/shot.js --eval).
-window.__dev = { renderer, scene, camera, player, world, solids, menu };
+window.__dev = { renderer, scene, camera, player, world, solids, menu, console: devconsole };

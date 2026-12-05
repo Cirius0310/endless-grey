@@ -7,7 +7,7 @@ import * as audio from './audio.js';
  * the same paths as the in-game hotkeys and DEBUG API, so persistence and
  * the debug surface stay consistent.
  */
-export function createMenu({ player, world, solids, renderer, scene, camera, debugApi, uiApi }) {
+export function createMenu({ player, world, solids, renderer, scene, camera, debugApi, uiApi, consoleApi }) {
   const menu = document.getElementById('menu');
   const main = document.getElementById('menu-main');
   const pane = document.getElementById('menu-pane');
@@ -48,6 +48,7 @@ export function createMenu({ player, world, solids, renderer, scene, camera, deb
 
   // ---- actions ---------------------------------------------------------------
   document.getElementById('menu-start').addEventListener('click', () => {
+    consoleApi?.close(false); // the console owns the mouse while open
     hide();
     // requestLock() must run inside the user-gesture task; the click qualifies.
     player.requestLock();
@@ -81,11 +82,11 @@ export function createMenu({ player, world, solids, renderer, scene, camera, deb
   if (!uiApi.hasUi) hide();
   else sync();
 
-  // Pause: Esc / lost pointer lock brings the menu back (unless ?ui=0, and
-  // never re-show it while the menu is already up).
+  // Pause: Esc / lost pointer lock brings the menu back — unless the console
+  // deliberately released the lock, and never while a menu is already up.
   player.onLockChange = (isLocked) => {
     locked = isLocked;
-    if (!isLocked && !visible && uiApi.hasUi) show('main');
+    if (!isLocked && !visible && uiApi.hasUi && !consoleApi?.visible) show('main');
   };
 
   return {

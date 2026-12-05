@@ -183,7 +183,10 @@ export class Player {
   }
 
   _bindEvents() {
+    const typing = (e) =>
+      e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
     window.addEventListener('keydown', (e) => {
+      if (typing(e)) return; // console input owns the keyboard while focused
       if (SWALLOW.has(e.code)) e.preventDefault();
       if (!e.repeat) this.keys.add(e.code);
     });
@@ -191,10 +194,15 @@ export class Player {
     window.addEventListener('blur', () => this.keys.clear());
 
     this.dom.addEventListener('click', () => {
-      if (!this.locked) this.dom.requestPointerLock?.();
+      if (!this.locked) this.requestLock();
     });
 
-    this.requestLock = () => this.dom.requestPointerLock?.();
+    // canLock lets the console veto locking while it owns the mouse.
+    this.canLock = null;
+    this.requestLock = () => {
+      if (this.canLock && !this.canLock()) return;
+      this.dom.requestPointerLock?.();
+    };
     document.addEventListener('pointerlockchange', () => {
       this.locked = document.pointerLockElement === this.dom;
       if (this.locked) document.getElementById('hint')?.classList.add('fade');

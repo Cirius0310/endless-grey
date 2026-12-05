@@ -140,6 +140,7 @@ export function createDebug({ renderer, player, world, solids }) {
   };
 
   window.addEventListener('keydown', (e) => {
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
     if (e.code === 'F3') {
       e.preventDefault();
       api.setHud(!hudVisible);

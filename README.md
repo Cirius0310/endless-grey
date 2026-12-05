@@ -17,6 +17,37 @@ Open the URL, click to capture the mouse. three.js is vendored in `vendor/`,
 so nothing else is needed at runtime. `LAUNCH_NO_OPEN=1` skips the browser
 (CI/remote), `PORT=…` changes the port.
 
+## Developer console
+
+Backquote (`` ` ``) or the panel's **con** button opens an in-page console —
+release the mouse, type commands, press Enter. Closing re-locks the pointer if
+the console was opened from a locked state, and the pause menu stays out of the
+way while the console owns the mouse.
+
+| Command             | What it does                                   |
+| ------------------- | ---------------------------------------------- |
+| `help`              | list commands                                  |
+| `box [x z w d h]`   | spawn a solid box (no args: 2×2×3, 3 m ahead)  |
+| `clear`             | remove all boxes                               |
+| `tp x z [yaw]`      | teleport                                       |
+| `look yaw [pitch]`  | set camera angles                              |
+| `pos` / `stats`     | print position / the whole stats object        |
+| `walk [s] [run]`    | scripted walk, prints measured speed           |
+| `speed [walk] [run]`| set movement speeds                            |
+| `sens x`            | sensitivity multiplier                         |
+| `grid on\|off`      | ground grid                                    |
+| `hud on\|off`       | debug HUD                                      |
+| `sound on\|off`     | footstep sound                                 |
+| `grain x`           | ground grain multiplier                        |
+| `bob on\|off`       | head bob                                       |
+| `shot`              | save screenshot + debug log                    |
+| `rec`               | start/stop perf recording                      |
+| `js <code>`         | run JS with `__dev` and `DEBUG` in scope       |
+
+Up/Down recall history, Tab completes command names, Esc closes. While the
+input is focused the game hotkeys (WASD, G, M, F3…) are inert, so typing never
+moves you. Console output also lands in the screenshot debug log.
+
 ## Menu
 
 The world doesn't start on load: a title menu (DOM overlay over the live,
@@ -45,6 +76,7 @@ blurred world) offers **Start** and **Settings**.
 | G                | toggle ground grid              |
 | M                | mute / unmute footsteps         |
 | `[` / `]`        | camera sensitivity −/+ 10%      |
+| `` ` ``          | developer console               |
 | `shot` button    | save screenshot + debug log     |
 | `rec` button     | start/stop perf recording       |
 
@@ -84,12 +116,14 @@ A small center crosshair is always on (hidden together with the panel via
 ## Tests
 
 `npm test` runs the headless regression suite (`scripts/test.js`) against real
-Chrome: 34 assertions covering movement math (walk/run/diagonal speeds, axis
+Chrome: 39 assertions covering movement math (walk/run/diagonal speeds, axis
 directions, yaw-only movement, braking), camera (look signs, pitch clamp,
 sensitivity hotkeys + clamps, FOV kick), collision (head-on stop, wall slide,
 non-penetration invariant, inside-box escape, corridor gap, empty-world
 baseline), menu (shows on load, Start hides it, settings pane controls apply
-and persist, pause re-shows it, `?ui=0` skips it), UI toggles, localStorage
+and persist, pause re-shows it, `?ui=0` skips it), console (opens on
+backquote, typing is inert to the game, box/clear/tp/pos/help/js commands,
+history, Start closes it), UI toggles, localStorage
 persistence, query params, static-server routing and traversal safety, the
 screenshot/perf-recorder endpoints, window resize, a 20-second walking soak
 (fps, steps, heap), and zero uncaught page errors across the whole run.
@@ -183,6 +217,7 @@ src/main.js         renderer + loop + wiring + query params
 src/world.js        ground quad, shader (grid + fog), endless follow
 src/solids.js       static AABB colliders + circle resolution (city step 1)
 src/menu.js         title menu: Start / Settings pane / pause-on-unlock
+src/console.js      developer console: command language + history + tab-completion
 src/player.js       first-person controller (input, movement, bob)
 src/ui.js           panel: screenshot + perf recorder + console ring buffer
 src/audio.js        procedural footsteps (WebAudio, no assets)

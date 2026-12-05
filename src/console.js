@@ -1,0 +1,337 @@
+/**
+ * In-page developer console — backquote (`) or the panel's "con" button.
+ *
+ * Opening releases pointer lock so the mouse is free for the text input;
+ * closing re-locks if the console was opened from a locked state. Commands
+ * are a small word-based language over the DEBUG API and the world modules
+ * (type `help` inside the console for the list). `js <code>` is the escape
+ * hatch with __dev and DEBUG in scope.
+ *
+ * Output lines also feed the ui console ring buffer, so a screenshot's debug
+ * log shows everything typed here.
+ */
+
+export function createDevConsole({ player, world, solids, debugApi, uiApi }) {
+  const el = document.getElementById('console');
+  const out = document.getElementById('console-out');
+  const input = document.getElementById('console-in');
+
+  const MAX_LINES = 400;
+  const history = [];
+  let histIndex = 0; // history.length means "fresh line"
+  let visible = false;
+  let wasLocked = false;
+  let greeted = false;
+
+  // ---- output ----------------------------------------------------------------
+  function print(text, cls = 'info') {
+    const div = document.createElement('div');
+    div.className = cls;
+    div.textContent = text;
+    out.appendChild(div);
+    while (out.childElementCount > MAX_LINES) out.removeChild(out.firstChild);
+    out.scrollTop = out.scrollHeight;
+    uiApi.log?.(cls === 'err' ? 'error' : 'log', text);
+  }
+
+  // ---- argument helpers ------------------------------------------------------
+  function needNum(args, i, name) {
+    const v = Number(args[i]);
+    if (args[i] === undefined || !Number.isFinite(v)) {
+      throw new Error(`${name}: expected a number (got ${JSON.stringify(args[i] ?? null)})`);
+    }
+    return v;
+  }
+
+  function flag(args, i) {
+    const s = (args[i] ?? '').toLowerCase();
+    if (s === 'on' || s === 'true' || s === '1') return true;
+    if (s === 'off' || s === 'false' || s === '0') return false;
+    return undefined;
+  }
+
+  // ---- commands ---------------------------------------------------------------
+  const commands = {
+    help: {
+      usage: '',
+      desc: 'list commands',
+      run() {
+        for (const [name, c] of Object.entries(commands)) {
+          print(`  ${name}${c.usage ? ' ' + c.usage : ''} — ${c.desc}`);
+        }
+      },
+    },
+    box: {
+      usage: '[x] [z] [w] [d] [h]',
+      desc: 'spawn a solid box (no args: 2x2x3, 3 m ahead of you)',
+      run(args) {
+        let x, z, w = 2, d = 2, h = 3;
+        if (args.length) {
+          x = needNum(args, 0, 'x');
+          z = needNum(args, 1, 'z');
+          if (args[2] !== undefined) w = needNum(args, 2, 'w');
+          if (args[3] !== undefined) d = needNum(args, 3, 'd');
+          if (args[4] !== undefined) h = needNum(args, 4, 'h');
+        } else {
+          x = player.position.x - Math.sin(player.yaw) * 3;
+          z = player.position.z - Math.cos(player.yaw) * 3;
+        }
+        const c = solids.addBox(x, z, w, d, h);
+        print(
+          `box x:${x} z:${z} ${w}x${d}x${h} -> x [${c.minX}, ${c.maxX}] z [${c.minZ}, ${c.maxZ}]  (solids: ${solids.count})`
+        );
+      },
+    },
+    clear: {
+      usage: '',
+      desc: 'remove all boxes',
+      run() {
+        solids.clear();
+        print('solids: 0');
+      },
+    },
+    tp: {
+      usage: 'x z [yaw]',
+      desc: 'teleport',
+      run(args) {
+        const x = needNum(args, 0, 'x');
+        const z = needNum(args, 1, 'z');
+        const yaw = args[2] !== undefined ? needNum(args, 2, 'yaw') : null;
+        debugApi.teleport(x, z, yaw);
+        print(`tp -> ${x}, ${z}${yaw !== null ? ` yaw ${yaw}` : ''}`);
+      },
+    },
+    look: {
+      usage: 'yaw [pitch]',
+      desc: 'set camera angles (degrees)',
+      run(args) {
+        const yaw = needNum(args, 0, 'yaw');
+        const pitch = args[1] !== undefined ? needNum(args, 1, 'pitch') : 0;
+        debugApi.look(yaw, pitch);
+        print(`look -> yaw ${yaw}, pitch ${pitch}`);
+      },
+    },
+    pos: {
+      usage: '',
+      desc: 'print position and speed',
+      run() {
+        const s = debugApi.stats();
+        print(`x ${s.position.x}  y ${s.position.y}  z ${s.position.z}  speed ${s.speed}  yaw ${s.yawDeg}`);
+      },
+    },
+    stats: {
+      usage: '',
+      desc: 'print the debug stats object',
+      run() {
+        print(JSON.stringify(debugApi.stats()));
+      },
+    },
+    walk: {
+      usage: '[seconds] [run]',
+      desc: 'scripted walk, prints measured speed',
+      async run(args) {
+        const sec = args[0] !== undefined ? needNum(args, 0, 'seconds') : 1;
+        const r = await debugApi.walkFor(sec, { run: !!args[1] });
+        print(`walked ${r.distance} m in ${r.seconds} s -> ${r.avgSpeed} m/s avg`);
+      },
+    },
+    speed: {
+      usage: '[walk] [run]',
+      desc: 'set movement speeds (m/s)',
+      run(args) {
+        debugApi.setSpeeds({
+          walk: args[0] !== undefined ? needNum(args, 0, 'walk') : undefined,
+          run: args[1] !== undefined ? needNum(args, 1, 'run') : undefined,
+        });
+        const s = debugApi.stats();
+        print(`walk ${s.walkSpeed} m/s  run ${s.runSpeed} m/s`);
+      },
+    },
+    sens: {
+      usage: 'x',
+      desc: 'set mouse sensitivity multiplier',
+      run(args) {
+        print(`sens x${debugApi.setSens(needNum(args, 0, 'mult'))}`);
+      },
+    },
+    grid: {
+      usage: 'on|off',
+      desc: 'ground grid',
+      run(args) {
+        const f = flag(args, 0);
+        debugApi.setGrid(f ?? !debugApi.stats().grid);
+        print(`grid ${debugApi.stats().grid ? 'on' : 'off'}`);
+      },
+    },
+    hud: {
+      usage: 'on|off',
+      desc: 'debug HUD',
+      run(args) {
+        const f = flag(args, 0);
+        debugApi.setHud(f ?? !debugApi.stats().hud);
+        print(`hud ${debugApi.stats().hud ? 'on' : 'off'}`);
+      },
+    },
+    sound: {
+      usage: 'on|off',
+      desc: 'footstep sound',
+      run(args) {
+        const f = flag(args, 0);
+        const muted = f === undefined ? !debugApi.stats().muted : !f;
+        debugApi.setMuted(muted);
+        print(`sound ${muted ? 'off' : 'on'}`);
+      },
+    },
+    grain: {
+      usage: 'x',
+      desc: 'ground grain multiplier',
+      run(args) {
+        world.setGrain(needNum(args, 0, 'mult'));
+        print(`grain x${world.grainMult}`);
+      },
+    },
+    bob: {
+      usage: 'on|off',
+      desc: 'head bob',
+      run(args) {
+        const f = flag(args, 0);
+        debugApi.setHeadBob(f ?? !debugApi.stats().headBob);
+        print(`bob ${debugApi.stats().headBob ? 'on' : 'off'}`);
+      },
+    },
+    shot: {
+      usage: '',
+      desc: 'save screenshot + debug log into shots/',
+      async run() {
+        const saved = await debugApi.screenshot();
+        print(`saved ${saved.join(' + ')}`);
+      },
+    },
+    rec: {
+      usage: '',
+      desc: 'start/stop perf recording',
+      run() {
+        if (uiApi.recRunning) {
+          const sum = debugApi.stopRec();
+          print(`rec stopped — avg ${sum.frameMs.avg} ms, p99 ${sum.frameMs.p99} ms, ${sum.longFrames.over33_4ms} long frames`);
+        } else {
+          debugApi.startRec();
+          print('recording…');
+        }
+      },
+    },
+    js: {
+      usage: '<code>',
+      desc: 'run JS with __dev and DEBUG in scope',
+      run(args) {
+        const code = args.join(' ');
+        if (!code) throw new Error('js: expected code');
+        // Expression form first so `js 6*7` prints 42; statements fall back.
+        let fn;
+        try {
+          fn = new Function('__dev', 'DEBUG', `return (${code.replace(/;\s*$/, '')});`);
+        } catch {
+          fn = new Function('__dev', 'DEBUG', code);
+        }
+        const r = fn(window.__dev, window.DEBUG);
+        print(r === undefined ? 'undefined' : typeof r === 'object' ? JSON.stringify(r) : String(r));
+      },
+    },
+  };
+
+  // ---- execution ---------------------------------------------------------------
+  function run(line) {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    print(`> ${trimmed}`, 'cmd');
+    history.push(trimmed);
+    histIndex = history.length;
+    const [name, ...args] = trimmed.split(/\s+/);
+    const cmd = commands[name];
+    if (!cmd) {
+      print(`unknown command "${name}" — try "help"`, 'err');
+      return;
+    }
+    try {
+      const r = cmd.run(args);
+      if (r && typeof r.catch === 'function') r.catch((e) => print(String(e?.message ?? e), 'err'));
+    } catch (e) {
+      print(String(e?.message ?? e), 'err');
+    }
+  }
+
+  // ---- open / close -------------------------------------------------------------
+  function open() {
+    if (visible) return;
+    visible = true;
+    wasLocked = player.locked;
+    if (wasLocked) document.exitPointerLock();
+    el.hidden = false;
+    if (!greeted) {
+      greeted = true;
+      print('dev console — type "help"');
+    }
+    input.focus();
+    input.select();
+  }
+
+  function close(relock = true) {
+    if (!visible) return;
+    visible = false;
+    el.hidden = true;
+    input.blur();
+    if (relock && wasLocked) player.requestLock();
+  }
+
+  function toggle() {
+    if (visible) close();
+    else open();
+  }
+
+  // ---- input ---------------------------------------------------------------------
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const v = input.value;
+      input.value = '';
+      run(v);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      close();
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (histIndex > 0) {
+        histIndex--;
+        input.value = history[histIndex] ?? '';
+      }
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (histIndex < history.length) {
+        histIndex++;
+        input.value = history[histIndex] ?? '';
+      }
+    } else if (e.key === 'Tab') {
+      e.preventDefault();
+      const parts = input.value.split(/\s+/);
+      const matches = Object.keys(commands).filter((c) => c.startsWith(parts[0] ?? ''));
+      if (matches.length === 1 && parts[0]) {
+        parts[0] = matches[0];
+        input.value = parts.join(' ');
+      } else if (matches.length > 1) {
+        print(matches.join('  '));
+      }
+    }
+  });
+
+  // Backquote toggles from anywhere, except while typing one into a command.
+  window.addEventListener('keydown', (e) => {
+    if (e.code !== 'Backquote') return;
+    if (visible && document.activeElement === input) return;
+    e.preventDefault();
+    toggle();
+  });
+
+  document.getElementById('btn-console')?.addEventListener('click', toggle);
+
+  return { open, close, toggle, get visible() { return visible; } };
+}
