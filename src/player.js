@@ -11,6 +11,8 @@ export const PLAYER_DEFAULTS = {
   fovRunKick: 4, // degrees added while sprinting, eased in/out
 };
 
+export const PLAYER_RADIUS = 0.35; // collision circle radius (m)
+
 const MOVE_KEYS = {
   forward: ['KeyW', 'ArrowUp'],
   back: ['KeyS', 'ArrowDown'],

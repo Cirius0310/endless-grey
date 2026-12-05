@@ -64,6 +64,26 @@ A small center crosshair is always on (hidden together with the panel via
   `DEBUG.setGrain(x)` or `?grain=0`; the grid modulates the same pass.
 - The ground quad rides along with the player, so the expanse is endless.
 
+## Solids (city groundwork, step 1)
+
+`src/solids.js` gives the controller the concept of a wall while the world is
+still empty, so collision bugs surface now instead of after 400 buildings:
+
+- Colliders are static XZ AABBs (`addBox(cx, cz, w, d, h)`); the player is a
+  0.35 m circle resolved against them position-only, two passes per frame.
+  Velocity is untouched, so diagonal movement cancels only the wall-normal
+  component each frame — that *is* wall sliding.
+- Spawn a test box with `?box=1`, add more via `DEBUG.addBox(...)`,
+  wipe them with `DEBUG.clearSolids()`; the count shows in `DEBUG.stats()`.
+- With zero colliders the loop costs nothing and the empty world is
+  untouched (regression-checked headlessly: walk distance unchanged).
+
+Verified headlessly: head-on stop lands exactly on face + radius, diagonal
+approach slides along the face plane, clear restores free movement.
+
+Next city steps, in order: instancing pipeline → seeded district generator →
+chunk streaming → detail pass.
+
 ## In-page panel (bottom right)
 
 - **shot** — renders a fresh frame, saves `shots/screenshot-<ts>.png` plus
@@ -127,6 +147,7 @@ Flags: `--url --w --h --tp x,z --look yaw,pitch --walk s --run --wait ms
 index.html          page, import map, HUD/hint/panel DOM
 src/main.js         renderer + loop + wiring + query params
 src/world.js        ground quad, shader (grid + fog), endless follow
+src/solids.js       static AABB colliders + circle resolution (city step 1)
 src/player.js       first-person controller (input, movement, bob)
 src/ui.js           panel: screenshot + perf recorder + console ring buffer
 src/audio.js        procedural footsteps (WebAudio, no assets)

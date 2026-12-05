@@ -9,7 +9,7 @@ const round = (v, p = 2) => Number(v.toFixed(p));
  * Debug overlay (F3) plus the window.DEBUG API used for headless
  * screenshots and scripted actions (see scripts/shot.js).
  */
-export function createDebug({ renderer, player, world }) {
+export function createDebug({ renderer, player, world, solids }) {
   const hud = document.getElementById('hud');
   const hudText = document.getElementById('hud-text');
   const spark = document.getElementById('hud-spark');
@@ -51,6 +51,7 @@ export function createDebug({ renderer, player, world }) {
         steps: player.stepCount,
         muted: audio.isMuted(),
         grain: round(world.grainMult, 2),
+        solids: solids.count,
         grid: world.gridOn,
         hud: hudVisible,
       };
@@ -90,6 +91,15 @@ export function createDebug({ renderer, player, world }) {
     /** Scale ground mottling (motion cue); 0 disables. */
     setGrain(mult) {
       world.setGrain(mult);
+    },
+
+    /** Static collision box (city groundwork): centre + footprint + height. */
+    addBox(cx, cz, w, d, h) {
+      return solids.addBox(cx, cz, w, d, h);
+    },
+
+    clearSolids() {
+      solids.clear();
     },
 
     setGrid(on) {

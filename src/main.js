@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { createWorld } from './world.js';
-import { Player, PLAYER_DEFAULTS } from './player.js';
+import { Player, PLAYER_DEFAULTS, PLAYER_RADIUS } from './player.js';
 import { createDebug } from './debug.js';
+import { createSolids } from './solids.js';
 import { createUI } from './ui.js';
 import * as audio from './audio.js';
 import { loadSettings } from './settings.js';
@@ -28,8 +29,9 @@ const camera = new THREE.PerspectiveCamera(
 camera.rotation.order = 'YXZ';
 
 const world = createWorld(scene);
+const solids = createSolids(scene);
 const player = new Player(camera, canvas);
-const debug = createDebug({ renderer, player, world });
+const debug = createDebug({ renderer, player, world, solids });
 const ui = createUI({ renderer, scene, camera, debugApi: debug.api });
 
 // Mirror the panel actions onto the DEBUG API so scripts can drive them too.
@@ -66,6 +68,7 @@ if (q.get('bob') === '0') player.headBob = false;
 if (q.get('grid') === '1') world.setGrid(true);
 const grain = q.get('grain');
 if (grain != null) world.setGrain(Number(grain));
+if (q.get('box') === '1') solids.addBox(0, -8, 4, 2, 3); // test solid in front of spawn
 
 function d2r(d) {
   return (d * Math.PI) / 180;
@@ -84,6 +87,7 @@ renderer.setAnimationLoop(() => {
   last = now;
 
   player.update(dt);
+  solids.resolve(player.position, PLAYER_RADIUS);
   world.follow(player.position);
   renderer.render(scene, camera);
   debug.tick(dt);
@@ -95,4 +99,4 @@ renderer.setAnimationLoop(() => {
   }
 });
 // Internal hook for headless debugging (scripts/shot.js --eval).
-window.__dev = { renderer, scene, camera, player, world };
+window.__dev = { renderer, scene, camera, player, world, solids };
