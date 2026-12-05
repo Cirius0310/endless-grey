@@ -1,0 +1,206 @@
+import * as THREE from 'three';
+
+export const PLAYER_DEFAULTS = {
+  eyeHeight: 1.7,     // m — average human eye level
+  walkSpeed: 2.5,     // m/s — comfortable exploring pace (real stroll is ~1.4)
+  runSpeed: 5.5,      // m/s — hold Shift
+  accel: 14,          // velocity smoothing rate (1/s); higher = snappier
+  decelFactor: 2.0,   // braking is this much firmer than acceleration
+  mouseSens: 0.0011,  // rad per pixel of mouse movement; tune live with [ and ]
+  fov: 75,
+  fovRunKick: 4, // degrees added while sprinting, eased in/out
+};
+
+const MOVE_KEYS = {
+  forward: ['KeyW', 'ArrowUp'],
+  back: ['KeyS', 'ArrowDown'],
+  left: ['KeyA', 'ArrowLeft'],
+  right: ['KeyD', 'ArrowRight'],
+};
+
+// Keys we swallow so the page never scrolls under the player.
+const SWALLOW = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space']);
+
+export class Player {
+  constructor(camera, domElement, opts = {}) {
+    this.camera = camera;
+    this.dom = domElement;
+    this.cfg = { ...PLAYER_DEFAULTS, ...opts };
+
+    // Eye position; y stays at eye height (flat world, no jumping).
+    this.position = new THREE.Vector3(0, this.cfg.eyeHeight, 0);
+    this.velocity = new THREE.Vector3();
+    this.yaw = 0;
+    this.pitch = 0;
+
+    this.keys = new Set();
+    this.locked = false;
+
+    // Head bob state (amplitude is smoothed so it fades in/out gently).
+    this.headBob = true;
+    this.bobPhase = 0;
+    this.bobAmp = 0;
+    this.sensMult = 1;
+
+    // Footstep events: one per stride (bob trough), fed to the audio module.
+    this.onStep = null;
+    this.stepCount = 0;
+    this._stepIdx = this._stepIndex();
+
+    // Sprint FOV kick state.
+    this.fov = this.cfg.fov;
+
+    this._wish = new THREE.Vector3();
+    this._right = new THREE.Vector3();
+
+    this._bindEvents();
+    this._applyCamera();
+  }
+
+  get speed() {
+    return Math.hypot(this.velocity.x, this.velocity.z);
+  }
+
+  get running() {
+    return this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+  }
+
+  update(dt) {
+    const f = this._axis('forward', 'back');
+    const r = this._axis('right', 'left');
+
+    // Wish direction in world space, yaw only (looking up never slows you down).
+    const sin = Math.sin(this.yaw);
+    const cos = Math.cos(this.yaw);
+    this._wish.set(-sin * f + cos * r, 0, -cos * f - sin * r);
+    const moving = this._wish.lengthSq() > 0;
+    if (moving) this._wish.normalize();
+
+    const speed = this.running ? this.cfg.runSpeed : this.cfg.walkSpeed;
+    const tx = this._wish.x * (moving ? speed : 0);
+    const tz = this._wish.z * (moving ? speed : 0);
+
+    // Frame-rate independent exponential approach to target velocity.
+    const accel = moving ? this.cfg.accel : this.cfg.accel * this.cfg.decelFactor;
+    const t = 1 - Math.exp(-accel * dt);
+    this.velocity.x += (tx - this.velocity.x) * t;
+    this.velocity.z += (tz - this.velocity.z) * t;
+    if (Math.abs(this.velocity.x) < 1e-4) this.velocity.x = 0;
+    if (Math.abs(this.velocity.z) < 1e-4) this.velocity.z = 0;
+
+    this.position.x += this.velocity.x * dt;
+    this.position.z += this.velocity.z * dt;
+
+    this._updateHeadBob(dt);
+    this._updateSteps();
+    this._updateFov(dt, moving);
+    this._applyCamera();
+  }
+
+  /** Stride index of the bob cycle; increments once per footfall. */
+  _stepIndex() {
+    return Math.floor((this.bobPhase - Math.PI / 4) / Math.PI);
+  }
+
+  _updateSteps() {
+    const idx = this._stepIndex();
+    if (idx === this._stepIdx) return;
+    this._stepIdx = idx;
+    if (this.speed > 0.5) {
+      this.stepCount++;
+      this.onStep?.(this.running);
+    }
+  }
+
+  _updateFov(dt, moving) {
+    const target = this.cfg.fov + (moving && this.running ? this.cfg.fovRunKick : 0);
+    if (Math.abs(this.fov - target) < 0.01) return;
+    this.fov += (target - this.fov) * (1 - Math.exp(-6 * dt));
+    this.camera.fov = this.fov;
+    this.camera.updateProjectionMatrix();
+  }
+
+  _axis(pos, neg) {
+    const has = (group) => MOVE_KEYS[group].some((c) => this.keys.has(c));
+    return (has(pos) ? 1 : 0) - (has(neg) ? 1 : 0);
+  }
+
+  _updateHeadBob(dt) {
+    const s = this.speed;
+    const target = this.headBob ? Math.min(s / this.cfg.walkSpeed, 2) : 0;
+    this.bobAmp += (target - this.bobAmp) * (1 - Math.exp(-6 * dt));
+    if (s > 0.01) this.bobPhase += s * dt * 2.1; // stride-tuned cadence
+  }
+
+  _applyCamera() {
+    const bobOn = this.headBob && this.bobAmp > 0.001;
+    const bobY = bobOn ? Math.sin(this.bobPhase * 2) * 0.02 * this.bobAmp : 0;
+    const bobX = bobOn ? Math.sin(this.bobPhase) * 0.014 * this.bobAmp : 0;
+    const roll = bobOn ? Math.sin(this.bobPhase) * 0.004 * this.bobAmp : 0;
+
+    this._right.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+    this.camera.position.set(
+      this.position.x + this._right.x * bobX,
+      this.position.y + bobY,
+      this.position.z + this._right.z * bobX
+    );
+    this.camera.rotation.set(this.pitch, this.yaw, roll, 'YXZ');
+  }
+
+  setLook(yawRad, pitchRad) {
+    this.yaw = yawRad;
+    const lim = Math.PI / 2 - 0.01;
+    this.pitch = Math.max(-lim, Math.min(lim, pitchRad));
+    this._applyCamera();
+  }
+
+  /** Scale mouse sensitivity around the default; clamped to [0.1, 5]x. */
+  setSensMult(mult) {
+    this.sensMult = Math.min(5, Math.max(0.1, mult));
+    this.cfg.mouseSens = PLAYER_DEFAULTS.mouseSens * this.sensMult;
+    return this.sensMult;
+  }
+
+  teleport(x, z) {
+    this.position.x = x;
+    this.position.z = z;
+    this.velocity.set(0, 0, 0);
+    this.bobPhase = 0;
+    this.bobAmp = 0;
+    this._stepIdx = this._stepIndex();
+    this._applyCamera();
+  }
+
+  press(code, down = true) {
+    if (down) this.keys.add(code);
+    else this.keys.delete(code);
+  }
+
+  releaseAll() {
+    this.keys.clear();
+  }
+
+  _bindEvents() {
+    window.addEventListener('keydown', (e) => {
+      if (SWALLOW.has(e.code)) e.preventDefault();
+      if (!e.repeat) this.keys.add(e.code);
+    });
+    window.addEventListener('keyup', (e) => this.keys.delete(e.code));
+    window.addEventListener('blur', () => this.keys.clear());
+
+    this.dom.addEventListener('click', () => {
+      if (!this.locked) this.dom.requestPointerLock?.();
+    });
+    document.addEventListener('pointerlockchange', () => {
+      this.locked = document.pointerLockElement === this.dom;
+      if (this.locked) document.getElementById('hint')?.classList.add('fade');
+    });
+    document.addEventListener('mousemove', (e) => {
+      if (!this.locked) return;
+      const lim = Math.PI / 2 - 0.01;
+      this.yaw -= e.movementX * this.cfg.mouseSens;
+      this.pitch = Math.max(-lim, Math.min(lim, this.pitch - e.movementY * this.cfg.mouseSens));
+      this._applyCamera();
+    });
+  }
+}

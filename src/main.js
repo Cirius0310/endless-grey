@@ -1,0 +1,98 @@
+import * as THREE from 'three';
+import { createWorld } from './world.js';
+import { Player, PLAYER_DEFAULTS } from './player.js';
+import { createDebug } from './debug.js';
+import { createUI } from './ui.js';
+import * as audio from './audio.js';
+import { loadSettings } from './settings.js';
+
+const canvas = document.getElementById('scene');
+
+const renderer = new THREE.WebGLRenderer({
+  canvas,
+  antialias: true,
+  alpha: false,
+  stencil: false,
+  powerPreference: 'high-performance',
+});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(
+  PLAYER_DEFAULTS.fov,
+  window.innerWidth / window.innerHeight,
+  0.1,
+  600
+);
+camera.rotation.order = 'YXZ';
+
+const world = createWorld(scene);
+const player = new Player(camera, canvas);
+const debug = createDebug({ renderer, player, world });
+const ui = createUI({ renderer, scene, camera, debugApi: debug.api });
+
+// Mirror the panel actions onto the DEBUG API so scripts can drive them too.
+debug.api.screenshot = ui.screenshot;
+debug.api.startRec = ui.startRec;
+debug.api.stopRec = ui.stopRec;
+
+// Persisted settings + footstep audio wiring.
+const saved = loadSettings();
+if (saved.sens != null) player.setSensMult(saved.sens);
+if (saved.bob != null) player.headBob = !!saved.bob;
+if (saved.muted != null) audio.setMuted(saved.muted);
+player.onStep = (running) => audio.footstep(running);
+// AudioContext can only start after a user gesture (autoplay policy).
+document.addEventListener('pointerdown', () => audio.ensureAudio());
+document.addEventListener('keydown', () => audio.ensureAudio());
+debug.api.setHud(new URLSearchParams(location.search).get('hud') === '1');
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// Query params for quick headless setup: ?pos=x,z&yaw=deg&pitch=deg&bob=0&grid=1
+const q = new URLSearchParams(location.search);
+if (q.get('pos')) {
+  const [x, z] = q.get('pos').split(',').map(Number);
+  player.teleport(x, z);
+}
+if (q.get('yaw')) player.setLook(d2r(+q.get('yaw')), player.pitch);
+if (q.get('pitch')) player.setLook(player.yaw, d2r(+q.get('pitch')));
+if (q.get('bob') === '0') player.headBob = false;
+if (q.get('grid') === '1') world.setGrid(true);
+const grain = q.get('grain');
+if (grain != null) world.setGrain(Number(grain));
+
+function d2r(d) {
+  return (d * Math.PI) / 180;
+}
+
+// The hint fades away on first pointer lock, or after 9s regardless.
+setTimeout(() => document.getElementById('hint')?.classList.add('fade'), 9000);
+
+// Manual timing (THREE.Clock is deprecated in r187).
+let last = performance.now();
+let firstFrame = true;
+
+renderer.setAnimationLoop(() => {
+  const now = performance.now();
+  const dt = Math.min((now - last) / 1000, 0.05); // clamp so tab-switches don't teleport you
+  last = now;
+
+  player.update(dt);
+  world.follow(player.position);
+  renderer.render(scene, camera);
+  debug.tick(dt);
+  ui.tick(dt);
+
+  if (firstFrame) {
+    firstFrame = false;
+    debug.api.ready = true; // shot.js waits for this before acting
+  }
+});
+// Internal hook for headless debugging (scripts/shot.js --eval).
+window.__dev = { renderer, scene, camera, player, world };

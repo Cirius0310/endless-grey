@@ -1,0 +1,198 @@
+import * as audio from './audio.js';
+import { saveSettings } from './settings.js';
+
+const d2r = (d) => (d * Math.PI) / 180;
+const r2d = (r) => (r * 180) / Math.PI;
+const round = (v, p = 2) => Number(v.toFixed(p));
+
+/**
+ * Debug overlay (F3) plus the window.DEBUG API used for headless
+ * screenshots and scripted actions (see scripts/shot.js).
+ */
+export function createDebug({ renderer, player, world }) {
+  const hud = document.getElementById('hud');
+  const hudText = document.getElementById('hud-text');
+  const spark = document.getElementById('hud-spark');
+  const sctx = spark.getContext('2d');
+
+  // Rolling frame-time history for the HUD sparkline (ms, oldest first).
+  const FRAME_HISTORY = 240;
+  const frameHist = [];
+
+  let hudVisible = false;
+  let avgDt = 1 / 60;
+  let hudTimer = 0;
+
+  const api = {
+    ready: false,
+    version: '0.1.0',
+
+    stats() {
+      const info = renderer.info.render;
+      return {
+        fps: round(1 / avgDt, 0),
+        frameMs: round(avgDt * 1000, 2),
+        drawCalls: info.calls,
+        triangles: info.triangles,
+        position: {
+          x: round(player.position.x),
+          y: round(player.position.y),
+          z: round(player.position.z),
+        },
+        speed: round(player.speed, 2),
+        running: player.running,
+        yawDeg: round(r2d(player.yaw), 1),
+        pitchDeg: round(r2d(player.pitch), 1),
+        walkSpeed: player.cfg.walkSpeed,
+        runSpeed: player.cfg.runSpeed,
+        headBob: player.headBob,
+        sensMult: round(player.sensMult, 2),
+        fov: round(player.fov, 1),
+        steps: player.stepCount,
+        muted: audio.isMuted(),
+        grain: round(world.grainMult, 2),
+        grid: world.gridOn,
+        hud: hudVisible,
+      };
+    },
+
+    teleport(x, z, yawDeg = null) {
+      player.teleport(x, z);
+      if (yawDeg !== null) player.setLook(d2r(yawDeg), 0);
+    },
+
+    look(yawDeg, pitchDeg) {
+      player.setLook(d2r(yawDeg), d2r(pitchDeg));
+    },
+
+    setSpeeds({ walk, run } = {}) {
+      if (walk != null) player.cfg.walkSpeed = walk;
+      if (run != null) player.cfg.runSpeed = run;
+    },
+
+    setHeadBob(on) {
+      player.headBob = !!on;
+      saveSettings({ bob: player.headBob });
+    },
+
+    /** Multiplier on the default mouse sensitivity ([ and ] in game). */
+    setSens(mult) {
+      const m = player.setSensMult(mult);
+      saveSettings({ sens: m });
+      return m;
+    },
+
+    setMuted(m) {
+      audio.setMuted(m);
+      saveSettings({ muted: audio.isMuted() });
+    },
+
+    /** Scale ground mottling (motion cue); 0 disables. */
+    setGrain(mult) {
+      world.setGrain(mult);
+    },
+
+    setGrid(on) {
+      world.setGrid(on);
+    },
+
+    setHud(on) {
+      hudVisible = !!on;
+      hud.hidden = !hudVisible;
+    },
+
+    press(code, down = true) {
+      player.press(code, down);
+    },
+
+    releaseAll() {
+      player.releaseAll();
+    },
+
+    /**
+     * Hold W (and Shift when run:true) for `seconds`, then release and stop.
+     * Resolves with the measured horizontal movement — handy for verifying
+     * walk speed headlessly.
+     */
+    async walkFor(seconds, { run = false } = {}) {
+      const start = { x: player.position.x, z: player.position.z };
+      this.press('KeyW');
+      if (run) this.press('ShiftLeft');
+      await new Promise((r) => setTimeout(r, seconds * 1000));
+      this.releaseAll();
+      const distance = Math.hypot(
+        player.position.x - start.x,
+        player.position.z - start.z
+      );
+      player.velocity.set(0, 0, 0); // deterministic state for follow-up actions
+      return { distance: round(distance, 3), seconds, avgSpeed: round(distance / seconds, 3) };
+    },
+  };
+
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'F3') {
+      e.preventDefault();
+      api.setHud(!hudVisible);
+    } else if (e.code === 'KeyG') {
+      api.setGrid(!world.gridOn);
+    } else if (e.code === 'BracketLeft') {
+      api.setSens(player.sensMult / 1.1);
+    } else if (e.code === 'BracketRight') {
+      api.setSens(player.sensMult * 1.1);
+    } else if (e.code === 'KeyM') {
+      api.setMuted(!audio.isMuted());
+    }
+  });
+
+  window.DEBUG = api;
+
+  function drawSpark() {
+    const w = spark.width;
+    const h = spark.height;
+    const maxMs = 50; // full scale
+    sctx.clearRect(0, 0, w, h);
+    sctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+    sctx.fillRect(0, 0, w, h);
+    sctx.lineWidth = 1;
+    sctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+    for (const ms of [16.7, 33.4]) {
+      // 60fps / 30fps guide lines
+      const y = h - (ms / maxMs) * h;
+      sctx.beginPath();
+      sctx.moveTo(0, y);
+      sctx.lineTo(w, y);
+      sctx.stroke();
+    }
+    sctx.strokeStyle = '#8fd48f';
+    sctx.beginPath();
+    for (let i = 0; i < frameHist.length; i++) {
+      const x = (i / (FRAME_HISTORY - 1)) * w;
+      const y = h - Math.min(frameHist[i] / maxMs, 1) * h;
+      if (i) sctx.lineTo(x, y);
+      else sctx.moveTo(x, y);
+    }
+    sctx.stroke();
+  }
+
+  function tick(dt) {
+    avgDt += (dt - avgDt) * 0.08; // EMA, stable FPS readout
+    frameHist.push(dt * 1000);
+    if (frameHist.length > FRAME_HISTORY) frameHist.shift();
+    if (!hudVisible) return;
+    drawSpark(); // redraw every frame while the HUD is up
+    hudTimer += dt;
+    if (hudTimer < 0.2) return;
+    hudTimer = 0;
+
+    const s = api.stats();
+    hudText.textContent = [
+      `FPS ${s.fps}  (${s.frameMs} ms)   calls ${s.drawCalls}  tris ${s.triangles}`,
+      `pos ${s.position.x}, ${s.position.y}, ${s.position.z}   yaw ${s.yawDeg}°  pitch ${s.pitchDeg}°`,
+      `speed ${s.speed} m/s ${s.running ? 'RUN' : 'walk'}   fov ${s.fov}   steps ${s.steps}`,
+      `bob ${s.headBob ? 'on' : 'off'}  grid ${s.grid ? 'on' : 'off'}  snd ${s.muted ? 'off' : 'on'}  grain x${s.grain}`,
+      `walk ${s.walkSpeed} m/s  run ${s.runSpeed} m/s  sens x${s.sensMult}   G grid, M mute, F3 hud`,
+    ].join('\n');
+  }
+
+  return { api, tick };
+}

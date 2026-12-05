@@ -1,0 +1,12 @@
+# dependencies
+node_modules/
+
+# runtime artifacts from the in-page panel and shot.js
+# (named example screenshots in shots/ are intentionally kept)
+shots/screenshot-*
+shots/perf-*
+shots/debug-*
+
+# misc
+.DS_Store
+*.log

@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Endless Grey</title>
+  <link rel="icon" href="data:," />
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #b3b3b3; }
+    #scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; cursor: crosshair; }
+    #hud {
+      position: fixed; top: 10px; left: 10px; z-index: 10;
+      font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      color: #e8e8e8; background: rgba(20, 20, 20, 0.72);
+      padding: 8px 10px; border-radius: 6px; white-space: pre; pointer-events: none;
+      user-select: none;
+    }
+    #hud[hidden] { display: none; }
+    #hud-spark { display: block; margin-top: 5px; width: 240px; height: 48px; }
+    #hint {
+      position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 10;
+      font: 13px/1.4 system-ui, sans-serif; color: #333;
+      background: rgba(255, 255, 255, 0.65); padding: 6px 14px; border-radius: 999px;
+      pointer-events: none; user-select: none; transition: opacity 1s ease;
+    }
+    #hint.fade { opacity: 0; }
+    #panel {
+      position: fixed; right: 10px; bottom: 10px; z-index: 10;
+      display: flex; gap: 6px; align-items: center;
+      font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    #panel[hidden] { display: none; }
+    #panel button {
+      font: inherit; color: #e8e8e8; background: rgba(20, 20, 20, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 6px;
+      padding: 6px 10px; cursor: pointer;
+    }
+    #panel button:hover { background: rgba(60, 60, 60, 0.85); }
+    #panel button.rec { color: #ff7b7b; border-color: #ff7b7b; }
+    #panel-status {
+      color: #333; background: rgba(255, 255, 255, 0.65);
+      padding: 4px 8px; border-radius: 6px;
+      max-width: 46vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    #panel-status:empty { display: none; }
+    #crosshair {
+      position: fixed; left: 50%; top: 50%; z-index: 9;
+      width: 4px; height: 4px; margin: -2px 0 0 -2px; border-radius: 50%;
+      background: rgba(0, 0, 0, 0.55);
+      box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.35);
+      pointer-events: none;
+    }
+    #crosshair[hidden] { display: none; }
+  </style>
+  <script type="importmap">
+    { "imports": { "three": "./vendor/three.module.js" } }
+  </script>
+</head>
+<body>
+  <canvas id="scene"></canvas>
+  <div id="hud"><div id="hud-text"></div><canvas id="hud-spark" width="240" height="48"></canvas></div>
+  <div id="crosshair"></div>
+  <div id="hint">Click to capture mouse &mdash; WASD move, Shift run, G grid, M sound, F3 debug overlay</div>
+  <div id="panel">
+    <button id="btn-shot" title="Save screenshot + debug log into shots/">shot</button>
+    <button id="btn-rec" title="Start/stop recording performance metrics into shots">● rec</button>
+    <span id="panel-status"></span>
+  </div>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

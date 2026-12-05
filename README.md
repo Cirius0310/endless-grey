@@ -1,0 +1,141 @@
+# Endless Grey
+
+A first-person walk across an endless grey expanse, in three.js. One quad, one
+draw call, no lights, no textures — fog does all the work of making the
+horizon disappear. Built to be a blank canvas: add details later without
+touching the movement or debug plumbing.
+
+## Run
+
+```sh
+npm run launch       # easy launcher: server + opens your browser (Ctrl+C stops)
+./launch.sh          # same thing, double-clickable
+npm start            # server only, on http://localhost:8080
+```
+
+Open the URL, click to capture the mouse. three.js is vendored in `vendor/`,
+so nothing else is needed at runtime. `LAUNCH_NO_OPEN=1` skips the browser
+(CI/remote), `PORT=…` changes the port.
+
+## Controls & feel
+
+| Input            | Action                          |
+| --------------- | ------------------------------- |
+| Click            | pointer-lock mouse look         |
+| WASD / arrows    | walk (2.5 m/s)                  |
+| Shift            | run (5.5 m/s)                   |
+| F3               | toggle debug HUD                |
+| G                | toggle ground grid              |
+| M                | mute / unmute footsteps         |
+| `[` / `]`        | camera sensitivity −/+ 10%      |
+| `shot` button    | save screenshot + debug log     |
+| `rec` button     | start/stop perf recording       |
+
+A small center crosshair is always on (hidden together with the panel via
+`?ui=0`, so harness screenshots stay clean).
+
+- Eye height 1.7 m; movement is yaw-only, wish direction normalized
+  (diagonals are not faster).
+- Mouse look defaults to 0.0011 rad/px. Tune live with `[` / `]` (±10% steps,
+  clamped 0.1–5x; the multiplier shows in the F3 HUD) or `DEBUG.setSens(x)`.
+- **Footstep audio** is procedural (`src/audio.js`): a low-passed noise burst
+  plus a short sine thud per stride, randomised per step so it never sounds
+  looped. Tempo follows your stride, character shifts when running. `M` mutes;
+  the AudioContext starts on the first click/keypress (autoplay policy).
+- Sprinting eases the FOV from 75° to 79° and back (`fovRunKick`).
+- Settings (sensitivity, head bob, mute) persist in localStorage.
+- Velocity uses frame-rate-independent exponential smoothing: snappy start,
+  firmer braking (2x accel), no ice-skating.
+- Subtle head bob (vertical + lateral + roll), amplitude scaled by speed and
+  faded in/out smoothly. Toggle with `DEBUG.setHeadBob(false)`.
+- All constants live in `PLAYER_DEFAULTS` (`src/player.js`) and `WORLD`
+  (`src/world.js`: colours, fog range, grid cell).
+
+## Performance
+
+- 1 draw call for the ground (2 with the sky-gradient background quad):
+  unlit `ShaderMaterial` carrying the procedural grain, the optional grid and
+  linear fog in one pass. No lights, no shadows, no post-processing, pixel
+  ratio clamped to 2, delta-time clamped so tab switches never teleport you.
+- The sky is a 1×256 equirect gradient whose v=0.5 row is exactly the fog
+  colour, so ground and sky meet seamlessly at any yaw.
+- The ground shader adds world-locked value-noise mottling (±6%, two octaves,
+  distance-faded) — a speed reference while walking. Scale it with
+  `DEBUG.setGrain(x)` or `?grain=0`; the grid modulates the same pass.
+- The ground quad rides along with the player, so the expanse is endless.
+
+## In-page panel (bottom right)
+
+- **shot** — renders a fresh frame, saves `shots/screenshot-<ts>.png` plus
+  `shots/debug-<ts>.log` (timestamp, URL, viewport, `DEBUG.stats()`, and a
+  300-entry console/unhandled-error ring buffer). Files are written by the
+  dev server (`POST /save-screenshot`), so they land in the project folder.
+- **rec** — records per-frame metrics while you play: raw samples
+  `[elapsedMs, frameMs]` plus JS heap. On stop it writes
+  `shots/perf-<ts>.json` with a summary (avg/median/p95/p99/max frame ms,
+  fps, long-frame counts over 20/33/100 ms, heap start/end) and the raw
+  samples, and prints a one-line verdict in the panel.
+
+Both are also on the DEBUG API (`DEBUG.screenshot()`, `DEBUG.startRec()`,
+`DEBUG.stopRec()`), so `scripts/shot.js --eval` can drive them. The panel is
+hidden from harness screenshots unless you pass `--ui`; `?ui=0` hides it in
+the browser too.
+
+## Debugging
+
+**HUD (F3 or `?hud=1`)** — fps, frame ms, draw calls, position, speed, fov,
+step count, bob/grid/sound/grain state, plus a rolling 240-frame frame-time
+sparkline with 60/30 fps guide lines (redrawn every frame while visible).
+
+**URL params** — `?pos=x,z&yaw=deg&pitch=deg&bob=0&grid=1&hud=1`
+
+**`window.DEBUG` API** (used by the screenshot harness):
+
+| Call | Effect |
+| ---- | ------ |
+| `DEBUG.stats()` | JSON snapshot: fps, ms, drawCalls, position, speed, settings |
+| `DEBUG.teleport(x, z, yawDeg?)` | move player, zero velocity |
+| `DEBUG.look(yawDeg, pitchDeg)` | set view angles |
+| `DEBUG.press(code, down)` / `DEBUG.releaseAll()` | simulate keys (`KeyW`, `ShiftLeft`, …) |
+| `DEBUG.walkFor(seconds, {run})` | hold W for N s, returns `{distance, avgSpeed}` |
+| `DEBUG.setSpeeds({walk, run})` | retune speeds live |
+| `DEBUG.setHeadBob(on)` / `DEBUG.setGrid(on)` / `DEBUG.setHud(on)` | toggles |
+| `DEBUG.screenshot()` / `DEBUG.startRec()` / `DEBUG.stopRec()` | panel actions |
+
+`window.__dev` exposes `{renderer, scene, camera, player, world}` for deeper
+ poking from `--eval`.
+
+## Screenshots & scripted actions (headless)
+
+`scripts/shot.js` drives system Chrome via puppeteer-core, waits for
+`DEBUG.ready`, runs actions, screenshots, and prints stats as JSON. It starts
+`scripts/serve.js` itself if the URL isn't reachable.
+
+```sh
+node scripts/shot.js shots/a.png --walk 3              # walk 3 s, verify speed
+node scripts/shot.js shots/b.png --run --walk 2        # sprint
+node scripts/shot.js shots/c.png --tp 12,-34 --look 25,-20 \
+    --eval "DEBUG.setGrid(true); DEBUG.setHud(true)"   # arbitrary page JS
+```
+
+Flags: `--url --w --h --tp x,z --look yaw,pitch --walk s --run --wait ms
+--eval js --hud --chrome path`.
+
+## Layout
+
+```
+index.html          page, import map, HUD/hint/panel DOM
+src/main.js         renderer + loop + wiring + query params
+src/world.js        ground quad, shader (grid + fog), endless follow
+src/player.js       first-person controller (input, movement, bob)
+src/ui.js           panel: screenshot + perf recorder + console ring buffer
+src/audio.js        procedural footsteps (WebAudio, no assets)
+src/settings.js     localStorage settings store
+src/debug.js        HUD + window.DEBUG API
+scripts/serve.js    zero-dependency static server + save endpoints
+scripts/launch.js   launcher: server + open browser
+scripts/shot.js     headless screenshot/action harness
+launch.sh           double-clickable launcher
+vendor/             three.js module build (r187)
+shots/              screenshot/perf/debug-log artifacts + examples
+```
