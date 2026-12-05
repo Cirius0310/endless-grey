@@ -17,10 +17,27 @@ Open the URL, click to capture the mouse. three.js is vendored in `vendor/`,
 so nothing else is needed at runtime. `LAUNCH_NO_OPEN=1` skips the browser
 (CI/remote), `PORT=…` changes the port.
 
+## Menu
+
+The world doesn't start on load: a title menu (DOM overlay over the live,
+blurred world) offers **Start** and **Settings**.
+
+- **Start** hides the menu and requests pointer lock (the click counts as the
+  user gesture the lock needs).
+- **Settings** swaps in a pane with mouse sensitivity, head bob, footstep
+  sound and ground grain — the same controls as the hotkeys/`DEBUG` API, so
+  everything persists to localStorage the same way.
+- **Pause**: pressing Esc (or losing pointer lock any other way) brings the
+  menu back; held keys are released and velocity zeroed so you don't drift.
+- `?ui=0` (the shot harness) skips the menu entirely and drops straight into
+  the world, keeping screenshots deterministic.
+
 ## Controls & feel
 
 | Input            | Action                          |
 | --------------- | ------------------------------- |
+| Menu → Start     | enter the world (pointer lock)  |
+| Esc              | pause (menu returns)            |
 | Click            | pointer-lock mouse look         |
 | WASD / arrows    | walk (2.5 m/s)                  |
 | Shift            | run (5.5 m/s)                   |
@@ -67,14 +84,15 @@ A small center crosshair is always on (hidden together with the panel via
 ## Tests
 
 `npm test` runs the headless regression suite (`scripts/test.js`) against real
-Chrome: 30 assertions covering movement math (walk/run/diagonal speeds, axis
+Chrome: 34 assertions covering movement math (walk/run/diagonal speeds, axis
 directions, yaw-only movement, braking), camera (look signs, pitch clamp,
 sensitivity hotkeys + clamps, FOV kick), collision (head-on stop, wall slide,
 non-penetration invariant, inside-box escape, corridor gap, empty-world
-baseline), UI toggles, localStorage persistence, query params, static-server
-routing and traversal safety, the screenshot/perf-recorder endpoints, window
-resize, a 20-second walking soak (fps, steps, heap), and zero uncaught page
-errors across the whole run.
+baseline), menu (shows on load, Start hides it, settings pane controls apply
+and persist, pause re-shows it, `?ui=0` skips it), UI toggles, localStorage
+persistence, query params, static-server routing and traversal safety, the
+screenshot/perf-recorder endpoints, window resize, a 20-second walking soak
+(fps, steps, heap), and zero uncaught page errors across the whole run.
 
 Exits non-zero on any failure. Uses its own server on port 8097
 (`TEST_PORT=…` to change) so it never collides with a dev server. Verified
@@ -164,6 +182,7 @@ index.html          page, import map, HUD/hint/panel DOM
 src/main.js         renderer + loop + wiring + query params
 src/world.js        ground quad, shader (grid + fog), endless follow
 src/solids.js       static AABB colliders + circle resolution (city step 1)
+src/menu.js         title menu: Start / Settings pane / pause-on-unlock
 src/player.js       first-person controller (input, movement, bob)
 src/ui.js           panel: screenshot + perf recorder + console ring buffer
 src/audio.js        procedural footsteps (WebAudio, no assets)

@@ -47,7 +47,9 @@ export function createUI({ renderer, scene, camera, debugApi }) {
   const btnRec = document.getElementById('btn-rec');
   const statusEl = document.getElementById('panel-status');
 
+  let hasUi = true;
   if (new URLSearchParams(location.search).get('ui') === '0') {
+    hasUi = false;
     panel.hidden = true;
     document.getElementById('crosshair').hidden = true; // keep harness shots clean
   }
@@ -176,5 +178,5 @@ export function createUI({ renderer, scene, camera, debugApi }) {
   });
   btnRec.addEventListener('click', () => (rec ? stopRec() : startRec()));
 
-  return { screenshot, startRec, stopRec, tick, status, get recRunning() { return !!rec; } };
+  return { screenshot, startRec, stopRec, tick, status, get recRunning() { return !!rec; }, get hasUi() { return hasUi; } };
 }

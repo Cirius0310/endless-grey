@@ -4,6 +4,7 @@ import { Player, PLAYER_DEFAULTS, PLAYER_RADIUS } from './player.js';
 import { createDebug } from './debug.js';
 import { createSolids } from './solids.js';
 import { createUI } from './ui.js';
+import { createMenu } from './menu.js';
 import * as audio from './audio.js';
 import { loadSettings } from './settings.js';
 
@@ -33,11 +34,14 @@ const solids = createSolids(scene);
 const player = new Player(camera, canvas);
 const debug = createDebug({ renderer, player, world, solids });
 const ui = createUI({ renderer, scene, camera, debugApi: debug.api });
+const menu = createMenu({ player, world, solids, renderer, scene, camera, debugApi: debug.api, uiApi: ui });
 
 // Mirror the panel actions onto the DEBUG API so scripts can drive them too.
 debug.api.screenshot = ui.screenshot;
 debug.api.startRec = ui.startRec;
 debug.api.stopRec = ui.stopRec;
+debug.api.showMenu = menu.show;
+debug.api.hideMenu = menu.hide;
 
 // Persisted settings + footstep audio wiring.
 const saved = loadSettings();
@@ -99,4 +103,4 @@ renderer.setAnimationLoop(() => {
   }
 });
 // Internal hook for headless debugging (scripts/shot.js --eval).
-window.__dev = { renderer, scene, camera, player, world, solids };
+window.__dev = { renderer, scene, camera, player, world, solids, menu };

@@ -193,9 +193,13 @@ export class Player {
     this.dom.addEventListener('click', () => {
       if (!this.locked) this.dom.requestPointerLock?.();
     });
+
+    this.requestLock = () => this.dom.requestPointerLock?.();
     document.addEventListener('pointerlockchange', () => {
       this.locked = document.pointerLockElement === this.dom;
       if (this.locked) document.getElementById('hint')?.classList.add('fade');
+      else this.keys.clear(); // no drift after Esc / pause
+      this.onLockChange?.(this.locked);
     });
     document.addEventListener('mousemove', (e) => {
       if (!this.locked) return;

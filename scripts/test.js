@@ -74,7 +74,7 @@ async function test(name, fn) {
   }
 }
 
-await page.goto(BASE, { waitUntil: 'load' });
+await page.goto(BASE + '?ui=0', { waitUntil: 'load' });
 await ready();
 
 // ============================ movement ========================================
@@ -409,6 +409,68 @@ await test('perf recorder writes a summary with frames', async () => {
   const j = JSON.parse(await readFile(join(shotsDir, file), 'utf8'));
   await rm(join(shotsDir, file));
   return j.summary.frames > 20 && j.summary.frameMs.avg > 0 && j.samples.length > 20 ? true : j.summary;
+});
+
+// ============================ menu =============================================
+await test('menu shows on load, hides on Start', async () => {
+  await page.goto(BASE, { waitUntil: 'load' });
+  await ready();
+  const r = await ev(() => ({
+    visible: DEBUG.stats && !document.getElementById('menu').hidden,
+    title: document.getElementById('menu-title').textContent,
+  }));
+  await ev(() => document.getElementById('menu-start').click());
+  await sleep(200);
+  const after = await ev(() => document.getElementById('menu').hidden);
+  return r.visible && r.title === 'ENDLESS GREY' && after === true ? true : r;
+});
+
+await test('settings pane opens, controls apply and persist', async () => {
+  await page.goto(BASE, { waitUntil: 'load' });
+  await ready();
+  await ev(() => document.getElementById('menu-settings').click());
+  const pane = await ev(() => {
+    const disp = (id) => getComputedStyle(document.getElementById(id)).display;
+    return {
+      main: disp('menu-main'),
+      pane: disp('menu-pane'),
+    };
+  });
+  // drag the sensitivity slider + toggle sound off through real input events
+  const applied = await ev(() => {
+    const sens = document.getElementById('set-sens');
+    sens.value = '2';
+    sens.dispatchEvent(new Event('input', { bubbles: true }));
+    const sound = document.getElementById('set-sound');
+    sound.checked = false;
+    sound.dispatchEvent(new Event('change', { bubbles: true }));
+    return { sens: DEBUG.stats().sensMult, muted: DEBUG.stats().muted, label: document.getElementById('set-sens-val').textContent };
+  });
+  await page.reload({ waitUntil: 'load' });
+  await ready();
+  const persisted = await ev(() => DEBUG.stats());
+  await ev(() => { DEBUG.setSens(1); DEBUG.setMuted(false); });
+  return pane.main === 'none' && pane.pane !== 'none' && applied.sens === 2 && applied.muted === true &&
+    persisted.sensMult === 2 && persisted.muted === true ? true : { pane, applied, persisted };
+});
+
+await test('losing pointer lock re-shows the menu (pause)', async () => {
+  await page.goto(BASE, { waitUntil: 'load' });
+  await ready();
+  await ev(() => document.getElementById('menu-start').click());
+  await sleep(100);
+  const hidden = await ev(() => document.getElementById('menu').hidden);
+  // simulate the browser dropping pointer lock (Esc / pause)
+  await ev(() => __dev.player.onLockChange(false));
+  const shown = await ev(() => !document.getElementById('menu').hidden);
+  return hidden === true && shown === true ? true : { hidden, shown };
+});
+
+await test('?ui=0 skips the menu entirely (harness path)', async () => {
+  await page.goto(BASE + '?ui=0', { waitUntil: 'load' });
+  await ready();
+  const hidden = await ev(() => document.getElementById('menu').hidden);
+  return hidden === true ? true : hidden;
 });
 
 // ============================ wrap up =========================================
