@@ -64,6 +64,22 @@ A small center crosshair is always on (hidden together with the panel via
   `DEBUG.setGrain(x)` or `?grain=0`; the grid modulates the same pass.
 - The ground quad rides along with the player, so the expanse is endless.
 
+## Tests
+
+`npm test` runs the headless regression suite (`scripts/test.js`) against real
+Chrome: 30 assertions covering movement math (walk/run/diagonal speeds, axis
+directions, yaw-only movement, braking), camera (look signs, pitch clamp,
+sensitivity hotkeys + clamps, FOV kick), collision (head-on stop, wall slide,
+non-penetration invariant, inside-box escape, corridor gap, empty-world
+baseline), UI toggles, localStorage persistence, query params, static-server
+routing and traversal safety, the screenshot/perf-recorder endpoints, window
+resize, a 20-second walking soak (fps, steps, heap), and zero uncaught page
+errors across the whole run.
+
+Exits non-zero on any failure. Uses its own server on port 8097
+(`TEST_PORT=…` to change) so it never collides with a dev server. Verified
+green on consecutive runs.
+
 ## Solids (city groundwork, step 1)
 
 `src/solids.js` gives the controller the concept of a wall while the world is
@@ -156,6 +172,7 @@ src/debug.js        HUD + window.DEBUG API
 scripts/serve.js    zero-dependency static server + save endpoints
 scripts/launch.js   launcher: server + open browser
 scripts/shot.js     headless screenshot/action harness
+scripts/test.js     headless regression suite (npm test)
 launch.sh           double-clickable launcher
 vendor/             three.js module build (r187)
 shots/              screenshot/perf/debug-log artifacts + examples

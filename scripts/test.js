@@ -1,0 +1,433 @@
+#!/usr/bin/env node
+/**
+ * Headless regression suite. Drives the real page in Chrome via puppeteer-core
+ * and asserts behaviour through the window.DEBUG API: movement math, camera,
+ * collision, UI toggles, persistence, server endpoints and perf plumbing.
+ *
+ *   npm test            (or: node scripts/test.js)
+ *
+ * Exits non-zero on any failure. Uses its own server on TEST_PORT (default
+ * 8097) so it never collides with a dev server on 8080.
+ */
+import puppeteer from 'puppeteer-core';
+import { spawn } from 'node:child_process';
+import { readdir, readFile, rm } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = resolve(here, '..');
+const shotsDir = join(root, 'shots');
+const PORT = Number(process.env.TEST_PORT || 8097);
+const BASE = `http://127.0.0.1:${PORT}/`;
+const chromePath = process.env.CHROME_PATH || '/usr/bin/google-chrome';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// --- server ------------------------------------------------------------------
+const server = spawn(process.execPath, [resolve(here, 'serve.js')], {
+  env: { ...process.env, PORT: String(PORT) },
+  stdio: 'ignore',
+});
+process.on('exit', () => server.kill());
+async function probe() {
+  try {
+    const res = await fetch(BASE, { method: 'HEAD', signal: AbortSignal.timeout(600) });
+    return res.ok || res.status === 404;
+  } catch {
+    return false;
+  }
+}
+for (let i = 0; i < 60 && !(await probe()); i++) await sleep(100);
+if (!(await probe())) {
+  console.error('test server did not start');
+  process.exit(1);
+}
+
+// --- browser -----------------------------------------------------------------
+const browser = await puppeteer.launch({
+  executablePath: chromePath,
+  headless: true,
+  args: ['--no-sandbox', '--disable-dev-shm-usage', '--enable-unsafe-swiftshader', '--hide-scrollbars', '--mute-audio'],
+});
+const page = await browser.newPage();
+await page.setViewport({ width: 800, height: 600, deviceScaleFactor: 1 });
+const pageErrors = [];
+page.on('pageerror', (e) => {
+  pageErrors.push(e.message);
+  console.error('[pageerror]', e.message);
+});
+
+async function ready() {
+  await page.waitForFunction('window.DEBUG && window.DEBUG.ready === true', { timeout: 15000 });
+}
+const ev = (fn, ...args) => page.evaluate(fn, ...args);
+
+// --- harness -------------------------------------------------------------------
+const results = [];
+async function test(name, fn) {
+  try {
+    const r = await fn();
+    const ok = r === true;
+    results.push([ok, name, ok ? '' : JSON.stringify(r)]);
+  } catch (e) {
+    results.push([false, name, e.message]);
+  }
+}
+
+await page.goto(BASE, { waitUntil: 'load' });
+await ready();
+
+// ============================ movement ========================================
+await test('walk steady speed ~2.5 m/s', async () => {
+  await ev(() => { DEBUG.teleport(0, 0); DEBUG.press('KeyW'); });
+  await sleep(1200);
+  const s = await ev(() => DEBUG.stats());
+  await ev(() => { DEBUG.releaseAll(); });
+  await sleep(400);
+  return Math.abs(s.speed - 2.5) < 0.06 ? true : s.speed;
+});
+
+await test('run steady speed ~5.5 m/s', async () => {
+  await ev(() => { DEBUG.press('KeyW'); DEBUG.press('ShiftLeft'); });
+  await sleep(1400);
+  const s = await ev(() => DEBUG.stats());
+  await ev(() => { DEBUG.releaseAll(); });
+  await sleep(500);
+  return Math.abs(s.speed - 5.5) < 0.08 ? true : s.speed;
+});
+
+await test('diagonal not faster than walk', async () => {
+  await ev(() => { DEBUG.teleport(0, 0); DEBUG.press('KeyW'); DEBUG.press('KeyD'); });
+  await sleep(1400);
+  const s = await ev(() => DEBUG.stats());
+  await ev(() => { DEBUG.releaseAll(); });
+  await sleep(400);
+  return s.speed <= 2.56 ? true : s.speed;
+});
+
+await test('axis directions at yaw 0 (W -z, S +z, D +x, A -x)', async () => {
+  const dirs = [['KeyW', 'z', -1], ['KeyS', 'z', 1], ['KeyD', 'x', 1], ['KeyA', 'x', -1]];
+  for (const [key, axis, sign] of dirs) {
+    await ev(() => { DEBUG.teleport(0, 0); DEBUG.look(0, 0); });
+    await ev((k) => DEBUG.press(k), key);
+    await sleep(350);
+    const p = await ev((a) => DEBUG.stats().position, axis);
+    await ev(() => DEBUG.releaseAll());
+    await sleep(350);
+    if (!(p[axis] * sign > 0.2)) return { key, axis, p };
+  }
+  return true;
+});
+
+await test('movement is yaw-only (pitch -85 still walks)', async () => {
+  await ev(() => { DEBUG.teleport(0, 0); DEBUG.look(0, -85); DEBUG.press('KeyW'); });
+  await sleep(1000);
+  const r = await ev(() => DEBUG.walkFor(0.5));
+  await ev(() => { DEBUG.releaseAll(); });
+  return r.distance > 1.1 ? true : r;
+});
+
+await test('braking stops within 0.6s of release', async () => {
+  await ev(() => { DEBUG.teleport(0, 0); DEBUG.press('KeyW'); });
+  await sleep(800);
+  await ev(() => DEBUG.releaseAll());
+  await sleep(600);
+  const s = await ev(() => DEBUG.stats());
+  return s.speed < 0.05 ? true : s.speed;
+});
+
+// ============================ camera ==========================================
+await test('mouse right turns right, mouse up looks up', async () => {
+  const r = await ev(() => {
+    DEBUG.look(0, 0);
+    __dev.player.locked = true;
+    document.dispatchEvent(new MouseEvent('mousemove', { movementX: 500, movementY: -500 }));
+    __dev.player.locked = false;
+    const s = DEBUG.stats();
+    return { yaw: s.yawDeg, pitch: s.pitchDeg };
+  });
+  await ev(() => DEBUG.look(0, 0));
+  return r.yaw < 0 && r.pitch > 0 ? true : r;
+});
+
+await test('pitch clamps at ~89.4 degrees', async () => {
+  const r = await ev(() => {
+    __dev.player.locked = true;
+    document.dispatchEvent(new MouseEvent('mousemove', { movementY: -100000 }));
+    const up = DEBUG.stats().pitchDeg;
+    document.dispatchEvent(new MouseEvent('mousemove', { movementY: 200000 }));
+    const down = DEBUG.stats().pitchDeg;
+    __dev.player.locked = false;
+    DEBUG.look(0, 0);
+    return { up, down };
+  });
+  return r.up > 89 && r.up < 89.5 && r.down < -89 && r.down > -89.5 ? true : r;
+});
+
+await test('sens hotkeys step 1.1x and clamp [0.1, 5]', async () => {
+  const r = await ev(() => {
+    DEBUG.setSens(1);
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'BracketRight' }));
+    const up = DEBUG.stats().sensMult;
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'BracketLeft' }));
+    const back = DEBUG.stats().sensMult;
+    DEBUG.setSens(100);
+    const hi = DEBUG.stats().sensMult;
+    DEBUG.setSens(0.001);
+    const lo = DEBUG.stats().sensMult;
+    DEBUG.setSens(1);
+    return { up, back, hi, lo };
+  });
+  return Math.abs(r.up - 1.1) < 0.01 && Math.abs(r.back - 1) < 0.01 && r.hi === 5 && r.lo === 0.1 ? true : r;
+});
+
+await test('sprint FOV kick eases 75 -> ~79 -> 75', async () => {
+  await ev(() => { DEBUG.teleport(0, 0); DEBUG.press('KeyW'); DEBUG.press('ShiftLeft'); });
+  await sleep(1200);
+  const running = await ev(() => DEBUG.stats().fov);
+  await ev(() => DEBUG.releaseAll());
+  await sleep(1600);
+  const idle = await ev(() => DEBUG.stats().fov);
+  return running > 78 && idle < 75.2 ? true : { running, idle };
+});
+
+// ============================ collision =======================================
+await test('head-on stop lands on face + radius', async () => {
+  await ev(() => { DEBUG.clearSolids(); __dev.solids.addBox(0, -8, 4, 2, 3); DEBUG.teleport(0, -3); });
+  await ev(() => DEBUG.walkFor(2));
+  const z = await ev(() => __dev.player.position.z);
+  await ev(() => DEBUG.clearSolids());
+  return Math.abs(z - -6.65) < 0.03 ? true : z;
+});
+
+await test('diagonal approach slides along the face', async () => {
+  await ev(() => { DEBUG.clearSolids(); __dev.solids.addBox(0, -8, 4, 2, 3); DEBUG.teleport(-3.5, -5); DEBUG.look(0, 0); DEBUG.press('KeyW'); DEBUG.press('KeyD'); });
+  await sleep(1300);
+  const p = await ev(() => ({ x: __dev.player.position.x, z: __dev.player.position.z }));
+  await ev(() => { DEBUG.releaseAll(); });
+  await sleep(400);
+  const onFace = Math.abs(p.z - -6.65) < 0.03;
+  const slid = p.x > -2;
+  return onFace && slid ? true : p;
+});
+
+await test('never penetrates a collider (circle invariant)', async () => {
+  // start 0.2m inside the circle-inflated corner; resolve() pushes out next frame
+  await ev(() => { DEBUG.clearSolids(); __dev.solids.addBox(0, -8, 4, 2, 3); DEBUG.teleport(-2.2, -7.2); });
+  await sleep(150);
+  const pos = await ev(() => ({ x: __dev.player.position.x, z: __dev.player.position.z }));
+  await ev(() => DEBUG.clearSolids());
+  const qx = Math.min(Math.max(pos.x, -2), 2);
+  const qz = Math.min(Math.max(pos.z, -9), -7);
+  return Math.hypot(pos.x - qx, pos.z - qz) >= 0.349 ? true : pos;
+});
+
+await test('spawning inside a box escapes to nearest face', async () => {
+  await ev(() => { DEBUG.clearSolids(); __dev.solids.addBox(100, 100, 4, 4, 3); DEBUG.teleport(100, 100); });
+  await sleep(150);
+  const p = await ev(() => ({ x: __dev.player.position.x, z: __dev.player.position.z }));
+  await ev(() => DEBUG.clearSolids());
+  return Math.abs(p.x - 97.65) < 0.01 || Math.abs(p.z - 97.65) < 0.01 ? true : p;
+});
+
+await test('walk through a corridor gap between two boxes', async () => {
+  await ev(() => {
+    DEBUG.clearSolids();
+    __dev.solids.addBox(-3, 0, 4, 2, 3); // x -5..-1
+    __dev.solids.addBox(3, 0, 4, 2, 3);  // x  1..5
+    DEBUG.teleport(0, 3); DEBUG.look(0, 0); DEBUG.press('KeyW');
+  });
+  await sleep(2000);
+  const z = await ev(() => __dev.player.position.z);
+  await ev(() => DEBUG.releaseAll());
+  await sleep(400);
+  await ev(() => DEBUG.clearSolids());
+  return z < -1.5 ? true : z;
+});
+
+await test('empty world baseline walk ~5.0 m per 2 s', async () => {
+  await ev(() => { DEBUG.clearSolids(); DEBUG.teleport(0, 0); });
+  const r = await ev(() => DEBUG.walkFor(2));
+  return r.distance > 4.8 && r.distance < 5.2 ? true : r;
+});
+
+// ============================ UI / toggles ====================================
+await test('F3 toggles the HUD', async () => {
+  const r = await ev(() => {
+    const hud = document.getElementById('hud');
+    const before = hud.hidden;
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'F3' }));
+    const on = hud.hidden;
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'F3' }));
+    return { before, on, after: hud.hidden };
+  });
+  return r.before === true && r.on === false && r.after === true ? true : r;
+});
+
+await test('G toggles the grid', async () => {
+  const r = await ev(() => {
+    const a = DEBUG.stats().grid;
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyG' }));
+    const b = DEBUG.stats().grid;
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyG' }));
+    const c = DEBUG.stats().grid;
+    return { a, b, c };
+  });
+  return r.a === false && r.b === true && r.c === false ? true : r;
+});
+
+await test('footstep counter advances only while moving', async () => {
+  await ev(() => DEBUG.teleport(0, 0));
+  const before = await ev(() => DEBUG.stats().steps);
+  await ev(() => DEBUG.walkFor(1));
+  const during = await ev(() => DEBUG.stats().steps);
+  await sleep(900);
+  const after = await ev(() => DEBUG.stats().steps);
+  return during > before && after === during ? true : { before, during, after };
+});
+
+await test('draw calls stay minimal (<=2 plain, <=3 with a box)', async () => {
+  const plain = await ev(() => DEBUG.stats().drawCalls);
+  const boxed = await ev(async () => {
+    __dev.solids.addBox(0, -8, 4, 2, 3);
+    await new Promise((r) => setTimeout(r, 120)); // let frames render the box
+    const d = DEBUG.stats().drawCalls;
+    DEBUG.clearSolids();
+    return d;
+  });
+  return plain <= 2 && boxed <= 3 ? true : { plain, boxed };
+});
+
+await test('headless frame rate above 30 fps', async () => {
+  const fps = await ev(() => DEBUG.stats().fps);
+  return fps > 30 ? true : fps;
+});
+
+await test('window resize keeps rendering at correct size', async () => {
+  await page.setViewport({ width: 1024, height: 768, deviceScaleFactor: 1 });
+  await sleep(400);
+  const r = await ev(() => ({
+    w: __dev.renderer.domElement.width,
+    h: __dev.renderer.domElement.height,
+    aspect: +__dev.camera.aspect.toFixed(3),
+    fps: DEBUG.stats().fps,
+  }));
+  await page.setViewport({ width: 800, height: 600, deviceScaleFactor: 1 });
+  await sleep(300);
+  return r.w === 1024 && r.h === 768 && Math.abs(r.aspect - 1024 / 768) < 0.01 && r.fps > 30 ? true : r;
+});
+
+await test('soak: 20s continuous walking stays stable and quiet', async () => {
+  const before = await ev(() => ({
+    steps: DEBUG.stats().steps,
+    heap: performance.memory ? performance.memory.usedJSHeapSize : 0,
+  }));
+  await ev(() => { DEBUG.teleport(0, 0); DEBUG.press('KeyW'); });
+  await sleep(20000);
+  const r = await ev(() => ({
+    steps: DEBUG.stats().steps,
+    fps: DEBUG.stats().fps,
+    heap: performance.memory ? performance.memory.usedJSHeapSize : 0,
+    z: __dev.player.position.z,
+  }));
+  await ev(() => DEBUG.releaseAll());
+  await sleep(400);
+  const grewMb = (r.heap - before.heap) / 1048576;
+  const moved = Math.abs(r.z) > 30; // ~2.5 m/s * 20s = ~50m
+  return r.fps > 30 && r.steps - before.steps > 25 && moved && grewMb < 50
+    ? true
+    : { ...r, grewMb: +grewMb.toFixed(1) };
+});
+
+// ============================ persistence =====================================
+await test('sens + mute persist across reload', async () => {
+  await ev(() => { DEBUG.setSens(1.5); DEBUG.setMuted(true); });
+  await page.reload({ waitUntil: 'load' });
+  await ready();
+  const s = await ev(() => DEBUG.stats());
+  await ev(() => { DEBUG.setSens(1); DEBUG.setMuted(false); });
+  return s.sensMult === 1.5 && s.muted === true ? true : s;
+});
+
+await test('query params pos/yaw/pitch/bob/grid apply on load', async () => {
+  await page.goto(BASE + '?pos=10,20&yaw=90&pitch=-30&bob=0&grid=1', { waitUntil: 'load' });
+  await ready();
+  const s = await ev(() => DEBUG.stats());
+  return s.position.x === 10 && s.position.z === 20 && s.yawDeg === 90 && s.pitchDeg === -30 && s.headBob === false && s.grid === true ? true : s;
+});
+
+await test('?ui=0 hides panel and crosshair', async () => {
+  await page.goto(BASE + '?ui=0', { waitUntil: 'load' });
+  await ready();
+  const hidden = await ev(() => ({
+    panel: document.getElementById('panel').hidden,
+    cross: document.getElementById('crosshair').hidden,
+  }));
+  await page.goto(BASE, { waitUntil: 'load' });
+  await ready();
+  const shown = await ev(() => ({
+    panel: document.getElementById('panel').hidden,
+    cross: document.getElementById('crosshair').hidden,
+  }));
+  return hidden.panel === true && hidden.cross === true && shown.panel === false && shown.cross === false ? true : { hidden, shown };
+});
+
+// ============================ server endpoints ================================
+await test('static server: ok, js, 404, no traversal', async () => {
+  const ok = await fetch(BASE);
+  const js = await fetch(BASE + 'src/main.js');
+  const missing = await fetch(BASE + 'nope.js');
+  const trav = await fetch(BASE + '..%2F..%2Fetc%2Fpasswd');
+  const travBody = await trav.text();
+  return ok.status === 200 && js.status === 200 && missing.status === 404 && trav.status !== 200 && !travBody.includes('root:')
+    ? true
+    : { ok: ok.status, js: js.status, missing: missing.status, trav: trav.status };
+});
+
+await test('screenshot button writes png + debug log', async () => {
+  const saved = await ev(() => DEBUG.screenshot());
+  const [png, log] = saved;
+  const pngPath = join(root, png);
+  const logPath = join(root, log);
+  const logText = await readFile(logPath, 'utf8');
+  const isPng = (await readFile(pngPath)).subarray(1, 4).toString() === 'PNG';
+  await rm(pngPath); await rm(logPath);
+  return saved.length === 2 && isPng && logText.includes('# debug log') && logText.includes('stats') ? true : saved;
+});
+
+await test('perf recorder writes a summary with frames', async () => {
+  const before = new Set(await readdir(shotsDir));
+  await ev(() => DEBUG.startRec());
+  await sleep(1200);
+  await ev(() => DEBUG.stopRec());
+  let file = null;
+  for (let i = 0; i < 50 && !file; i++) {
+    await sleep(100);
+    file = (await readdir(shotsDir)).find((f) => f.startsWith('perf-') && !before.has(f)) ?? null;
+  }
+  if (!file) return 'no perf file written';
+  const j = JSON.parse(await readFile(join(shotsDir, file), 'utf8'));
+  await rm(join(shotsDir, file));
+  return j.summary.frames > 20 && j.summary.frameMs.avg > 0 && j.samples.length > 20 ? true : j.summary;
+});
+
+// ============================ wrap up =========================================
+await test('no uncaught page errors during the whole suite', async () =>
+  pageErrors.length === 0 ? true : pageErrors.slice(0, 5));
+
+await ev(() => {
+  DEBUG.setSens(1); DEBUG.setMuted(false); DEBUG.setHeadBob(true);
+  DEBUG.setGrid(false); DEBUG.setHud(false); DEBUG.clearSolids();
+  DEBUG.teleport(0, 0); DEBUG.releaseAll();
+});
+
+const pass = results.filter(([ok]) => ok).length;
+const fail = results.length - pass;
+for (const [ok, name, detail] of results) {
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? `  -> ${detail}` : ''}`);
+}
+console.log(`\n${pass}/${results.length} passed${fail ? `, ${fail} FAILED` : ''}`);
+
+await browser.close();
+server.kill();
+process.exit(fail ? 1 : 0);
