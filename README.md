@@ -73,15 +73,20 @@ blurred world) offers **Start** and **Settings**.
 
 - **One shadow-casting sun + one hemisphere fill.** Forward cost scales with
   lights × fragments, so two lights is the floor (hemisphere is nearly free);
-  each shadow-casting light adds one caster pass + one receiver lookup, so we
-  keep exactly one.
-- **Fitted, snapped, throttled shadow camera.** The ortho shadow volume is
-  fitted tight to the visible region around the player (~80 m across, not the
-  world), snapped to the shadow-map texel grid so it never shimmers, and
-  updated only when you cross a texel step or solids change
-  (`shadowMap.autoUpdate = false` + `needsUpdate` on move). Standing still
-  costs **zero** shadow draw calls; walking adds exactly one caster pass per
-  caster group.
+  each shadow-casting light adds caster passes + a receiver lookup, so we keep
+  exactly one.
+- **Three cascades fitted to view-frustum slices** (`src/sunlight.js`, adapted
+  from the three.js r187 `SunLight`/`SunLightShadow` addon, MIT). Each cascade
+  slices the view frustum by depth (25 m / 100 m / 450 m), takes the bounding
+  sphere of that slice — rotation-stable, so turning the camera cannot make
+  shadows crawl — and snaps its centre to the texel grid in light space. On
+  2048² cells that is **4 cm / 16 cm / 71 cm per texel**: glued contacts at the
+  player, street-canyon shadows at walking distance, and a skyline band the fog
+  veils anyway. The atlas is 3×2048² ≈ 96 MB of depth, *less* than the single
+  4096² map (128 MB) this replaced. The vendored renderer already shipped the
+  shader/renderer half of sun cascades; the missing class half lives in
+  `src/sunlight.js`, and `enableSunCascades()` rewrites the chunk's hard-coded
+  `#define SUN_LIGHT_CASCADES 2` on each receiving material.
 - **First-hit depth map, no biases.** Casters render `DoubleSide`, so the map
   stores the first surface each light ray hits. The default `BackSide` pass
   stores the far face instead, and at a ground contact that exit point
@@ -89,15 +94,21 @@ blurred world) offers **Start** and **Settings**.
   detaches from its caster's base (peter-panning). With first-hit depth,
   `bias` and `normalBias` both stay at 0 (they were the peter-pan sources) and
   contacts stay glued from steep to grazing suns.
-- **Solids cast but do not receive.** A caster's lit face is coplanar with its
-  own shadow-map texels; PCF's per-pixel rotated Vogel disk averages that
-  self-comparison into a woven dither, and no bias removes it (equality is
-  exact). Only the ground receives, where the first-hit map has a metres-wide
-  margin at every contact.
-- **PCF filtering** (5-tap Vogel disk, width = `light radius` texels) on a
-  4096² map over the ±40 m volume — ~2 cm per texel, so silhouette steps and
-  shadow crawl in motion stay at a pixel or two, with a soft penumbra and
-  without the extra blur passes of `PCFSoftShadowMap` or the bleeding of `VSM`.
+- **Who receives.** The ground and the city massing receive: building-on-
+  building shadow is the point of the city rig, and with a first-hit map a lit
+  facade compares against its own exact depth, so the coplanar-texel dither
+  never appears (measured: shadow coverage identical to `receiveShadow = false`
+  to two decimals, at bias 0). Hand-placed boxes still cast only — the test
+  suite pins that, because their thin silhouettes sit exactly on the dither's
+  edge case.
+- **Fitted, snapped, throttled.** `shadowMap.autoUpdate = false` plus
+  `needsUpdate` when the player crosses a 4 cm grid step or solids change.
+  Standing still costs **zero** shadow draw calls; walking refits the three
+  cascades (three caster passes, one per cascade).
+- **PCF filtering** (5-tap Vogel disk, width = `light radius` texels) per
+  cascade cell — the 2-texel penumbra also hides the coarse far cascades' texel
+  steps — without the extra blur passes of `PCFSoftShadowMap` or the bleeding
+  of `VSM`.
 - The ground is a `MeshLambertMaterial` (lit, shadow-receiving) with the
   procedural grain + grid injected via `onBeforeCompile`, so it keeps its one
   draw call while now reacting to light. Boxes cast; the ground receives.
@@ -282,14 +293,13 @@ original "instancing pipeline" note should have said.
 
 ### Known limitations, found by doing it
 
-- **The shadow rig does not scale to a city.** `lighting.js` fits a ±40 m ortho
-  volume around the player with `far = 320`. Buildings beyond 40 m are outside
-  the frustum and cast nothing, and the massing does not receive shadows at all
-  (the "casters don't receive" rule in `solids.js`, which exists to kill a PCF
-  dither). Net effect: a city with no building-on-building shadows, which is the
-  single most recognizable thing about a real city. This needs a strategy —
-  cascaded or tiled extents, plus a way to let casters receive — before the city
-  will read as real. It is the next step, not a detail pass.
+- **The old shadow rig did not scale to a city — fixed by step 3 below.** It
+  fitted a ±40 m ortho volume around the player with `far = 320`: buildings
+  beyond 40 m cast nothing, the ESB's top sat behind the shadow camera's near
+  plane at every sun elevation tested (−40 m at el 18° up to −311 m at el 80°),
+  and only 6–17 of 145 buildings ever entered the volume. The massing also
+  received no shadows. `src/sunlight.js` replaces the single fitted volume with
+  view-frustum cascades; the massing now receives. See "Step 3: city shadows".
 - **View budget contradicts the goal.** `far = 600`, `Fog(60, 380)`. Fine for an
   endless plain; a city has kilometre sightlines. Raising it is trivial but it
   is what makes streaming and LOD mandatory, so it should be deliberate.
@@ -298,6 +308,56 @@ original "instancing pipeline" note should have said.
   way to instancing + an atlas + per-building culling once real models arrive.
 - OSM `building:part` relations (facade parts) are fetched and skipped with a
   warning rather than silently dropped.
+
+## Step 3: city shadows — the cascaded sun
+
+The first deliverable was measurement, not a fix. Frustum-projecting all 145
+footprints through the old rig's live shadow-camera matrix (az 180°, el
+80/45/25/18°, vantages (40,66), (0,200), (110,0)) gave:
+
+| sun el | buildings with any geometry inside ±40 m | ESB top depth (needs ≥ near) | ground shadow window |
+| --- | --- | --- | --- |
+| 80° | 6–7 / 145 | −288…−311 m | 3.0–3.1% |
+| 45° | 9–12 / 145 | −200…−295 m | 3.5–3.6% |
+| 25° | 13–17 / 145 | −87…−209 m | 6.1–6.2% |
+| 18° | 13–17 / 145 | −40…−167 m | 7.9–8.0% |
+
+Two independent failures: the tower tops poke through the camera side of the
+volume at **every** elevation (the light sat 160 m out, so top depth ≈
+160 − 443·sin(el)), and at low sun the tops are also hundreds of metres
+outside the ±40 m lateral extent (up to 401 m off-axis), so widening R alone
+cannot save them. A framebuffer A/B (render with shadows on, then off, diff
+luminance) confirmed the city's signature shadows were simply absent at open
+vantages — while inside the bubble the rig was healthy (44% of the near
+vantage's frame shadowed).
+
+Session-only what-ifs then showed the knobs are **coupled**: widening R while
+moving the light distance or `far` produced non-physical maps (uniform
+occlusion at el 80; empty maps at el ≤ 25 once lateral bounds widened at native
+distance), because at el ≤ 25 the old shadow camera position
+`target + dir·160` lands *inside* the built volume. "Just widen R" was ruled
+out by measurement, not opinion — which is what pointed at cascades.
+
+What shipped (`src/sunlight.js`, adapted from the r187 `SunLight` addon):
+
+| | old: single ±40 m map | new: 3 view-frustum cascades |
+| --- | --- | --- |
+| depth memory | 128 MB (4096²) | 96 MB (3 × 2048² atlas) |
+| texel size | 1.95 cm, city clipped away | 4 / 16 / 71 cm per cascade, city covered |
+| frame shadow coverage, az 180 el 25 @ (0,200) | ~0% of city shadowed (6.1% ground window) | 47.2% |
+| frame shadow coverage, az 180 el 25 @ (110,0) | — | 43.6% |
+| frame shadow coverage, az 180 el 80 @ (0,200) | 0.48% | 0.61% (short shadows; correct) |
+| draw calls idle / walking | 3 / 4 | 3 / 6 (one caster pass per cascade) |
+| fps, headless 720p, static | 48 | 29–44 (SwiftShader; noisy) |
+| bias / normalBias | 0 / 0 | 0 / 0, unchanged |
+
+The receiver flip was measured, not assumed: with the massing receiving, frame
+coverage is identical to `receiveShadow = false` to two decimals at el 80 and
+25 — no coplanar-texel dither at bias 0 — and the test suite pins both halves
+(massing receives, boxes still cast only). Remaining costs, honestly: cascade 2's
+71 cm texels step visibly in fog-free sightlines (the 2-texel PCF penumbra
+hides most of it), and `light map N` now sizes each cascade cell, so the atlas
+is 3×N².
 
 ## In-page panel (bottom right)
 

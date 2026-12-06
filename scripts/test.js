@@ -267,10 +267,14 @@ await test('block asset loads and reports its cost', async () => {
 
 await test('block merges to a single draw call', async () => {
   await ev(() => DEBUG.loadBlock('assets/blocks/midtown.json'));
+  // Measure the main pass only: the cascaded sun adds one caster pass per
+  // cascade on frames where the shadow map refits (see the moving test below).
+  await ev(() => DEBUG.setShadows(false));
   const calls = await ev(() => __dev.renderer.info.render.calls);
+  await ev(() => DEBUG.setShadows(true));
   await ev(() => DEBUG.clearBlock());
-  // ground + sky + massing, plus the shadow caster pass when it is live
-  return calls <= 4 ? true : calls;
+  // ground + sky + massing, nothing else
+  return calls <= 3 ? true : calls;
 });
 
 await test('every footprint becomes a collider', async () => {
@@ -427,7 +431,7 @@ await test('footstep counter advances only while moving', async () => {
   return during > before && after === during ? true : { before, during, after };
 });
 
-await test('draw calls stay minimal (<=2 plain, <=3 boxed, <=4 while moving)', async () => {
+await test('draw calls stay minimal (<=2 plain, <=3 boxed, <=6 while moving)', async () => {
   const plain = await ev(() => DEBUG.stats().drawCalls);
   const boxed = await ev(async () => {
     __dev.solids.addBox(0, -8, 4, 2, 3);
@@ -435,7 +439,8 @@ await test('draw calls stay minimal (<=2 plain, <=3 boxed, <=4 while moving)', a
     const d = DEBUG.stats().drawCalls;
     return d;
   });
-  // while walking the shadow caster pass is live: one extra draw call, not more
+  // while walking the shadow map refits every frame: the box casts once per
+  // cascade (3), on top of the three main-pass draws
   const moving = await ev(async () => {
     DEBUG.teleport(0, 20); // open ground, so the shadow map actually updates
     DEBUG.press('KeyW');
@@ -446,7 +451,7 @@ await test('draw calls stay minimal (<=2 plain, <=3 boxed, <=4 while moving)', a
     DEBUG.clearSolids();
     return d;
   });
-  return plain <= 2 && boxed <= 3 && moving <= 4 ? true : { plain, boxed, moving };
+  return plain <= 2 && boxed <= 3 && moving <= 6 ? true : { plain, boxed, moving };
 });
 
 // ============================ lighting / shadows ==============================
@@ -472,6 +477,28 @@ await test('shadow rig: sun casts, ground receives/casts, box casts but does not
   });
   await ev(() => DEBUG.clearSolids());
   return r.sunCasts && r.groundReceives && r.boxCasts && r.boxReceives === false && r.hemi && r.autoUpdate === false ? true : r;
+});
+
+await test('sun is a 3-cascade SunLight with a 3-wide atlas and bias 0', async () => {
+  const r = await ev(() => {
+    const sun = __dev.lighting.sun;
+    const sh = sun.shadow;
+    return {
+      isSun: sun.isSunLight === true,
+      cascades: sh.getViewportCount(),
+      mapWH: sh.map ? [sh.map.width, sh.map.height] : null,
+      mapSize: sh.mapSize.x,
+      bias: sh.bias,
+      normalBias: sh.normalBias,
+      extents: [0, 1, 2].map((i) => sh.cascadeExtent(i)),
+      farSplit: sh._cascadeData[2].y,
+    };
+  });
+  return r.isSun && r.cascades === 3 &&
+    r.mapWH && r.mapWH[0] === 3 * r.mapSize && r.mapWH[1] === r.mapSize &&
+    r.bias === 0 && r.normalBias === 0 &&
+    r.extents[0] < r.extents[1] && r.extents[1] < r.extents[2] &&
+    r.farSplit === 450 ? true : r;
 });
 
 await test('DEBUG.setShadows toggles sun.castShadow and stats', async () => {

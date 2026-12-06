@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from './merge.js';
+import { enableSunCascades } from './sunlight.js';
 
 /**
  * City block loader: the asset contract between scripts/fetch-block.js and the
@@ -38,6 +39,9 @@ export function createBlock({ scene, solids }) {
   // Massing is deliberately flat grey: the spike is about shape, scale and
   // cost, and a facade study would muddy both.
   const material = new THREE.MeshLambertMaterial({ color: 0x9a9a96 });
+  // 3-cascade sun shadow (src/sunlight.js): the massing both casts and
+  // receives — building-on-building shadow is the point of the city rig.
+  enableSunCascades(material);
   material.shadowSide = THREE.DoubleSide;
   // Casters do not receive shadows — see the note in solids.js. Consequence
   // worth stating plainly: in a real city buildings shadow *each other*, and
@@ -99,7 +103,13 @@ export function createBlock({ scene, solids }) {
       const merged = mergeGeometries(geometries);
       const mesh = new THREE.Mesh(merged, material);
       mesh.castShadow = true;
-      mesh.receiveShadow = false;
+      // Receives: neighbours' shadows fall across facades and courtyards.
+      // bias/normalBias stay 0 (lighting.js); the first-hit DoubleSide map
+      // keeps lit faces comparing against their own exact depth, so the
+      // coplanar-texel dither the solids.js boxes avoid does not appear here
+      // (measured at el 80/25: shadow coverage identical to receiveShadow
+      // false, to two decimals).
+      mesh.receiveShadow = true;
       mesh.name = 'block-massing';
       mesh.updateMatrix();
       mesh.matrixAutoUpdate = false;

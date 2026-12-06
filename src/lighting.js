@@ -1,67 +1,59 @@
 import * as THREE from 'three';
+import { SunLight } from './sunlight.js';
 
 /**
- * Lighting + the project's shadow strategy: one shadow-casting sun and one
+ * Lighting + the project's shadow strategy: one cascaded sun and one
  * hemisphere fill. This is the cheapest *real* shadow rig three.js supports:
  *
  *  - forward rendering cost scales with lights x fragments, so two lights is
  *    the floor (hemisphere is nearly free);
- *  - each shadow-casting light adds one caster pass + one lookup chain per
- *    receiver fragment, so we keep exactly one;
- *  - the ortho shadow camera is fitted tight to the visible region around the
- *    player (not the world), snapped to the shadow-map texel grid so it does
- *    not shimmer, and updated only when the player actually crosses a texel
- *    step (renderer.shadowMap.autoUpdate = false + needsUpdate on move).
+ *  - each shadow-casting light adds one caster pass per cascade + one lookup
+ *    chain per receiver fragment, so we keep exactly one;
+ *  - the sun is a SunLight (src/sunlight.js): three cascades fitted to slices
+ *    of the view frustum, packed in one 3x2048^2 atlas. Cascade 0 stays tight
+ *    around the player (~5 cm/texel) for glued contacts, the two far bands
+ *    carry city shadows across the street canyons (~17 cm and ~65 cm/texel).
+ *    Cascades are snapped to the texel grid in light space, and the map is
+ *    only re-rendered when the player crosses a texel step
+ *    (renderer.shadowMap.autoUpdate = false + needsUpdate on move).
  *
- * Instancing keeps the caster pass at ~1 draw call, so the whole rig stays
- * inside a handful of draw calls even with a city.
+ * Instancing keeps the caster pass at ~1 draw call per cascade, so the whole
+ * rig stays inside a handful of draw calls even with a city.
  */
 export function createLighting({ scene, renderer }) {
   const hemi = new THREE.HemisphereLight(0xbdbdbd, 0x8f8f8f, 1.0);
-  const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+  const sun = new SunLight(0xffffff, 2.2);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(4096, 4096);
+  sun.shadow.mapSize.set(2048, 2048);
 
-  const cam = sun.shadow.camera; // OrthographicCamera
-  // Half-extent of the ortho shadow volume (metres) around the player. Tight
-  // on purpose: at 4096 texels +-40 m is ~2 cm per texel, so silhouette steps
-  // and shadow crawl in motion stay at a pixel or two. Solids further out than
-  // this lose their shadow (the volume follows the player, so this only bites
-  // if you stand >40 m away from everything).
-  const R = 40;
-  cam.left = -R;
-  cam.right = R;
-  cam.top = R;
-  cam.bottom = -R;
-  cam.near = 1;
-  cam.far = 320;
-  // Caster faces render DoubleSide (solids.js), so the depth map stores the
-  // FIRST surface the light hits. That keeps a metres-wide depth margin at a
-  // ground contact: with the default BackSide pass the stored depth is the
-  // caster's exit face, which converges onto the receiver exactly where the
-  // caster meets the ground, the margin collapses to precision noise and the
-  // contact breaks into a detached lit seam ("peter-panning").
+  // Cascaded maps store the FIRST surface the light hits (caster faces render
+  // DoubleSide, solids.js), which keeps a metres-wide depth margin at every
+  // ground contact: with the default BackSide pass the map holds the exit
+  // face instead, and where a caster meets the ground that exit point
+  // converges onto the receiver, the depth margin collapses and the contact
+  // breaks into a detached lit seam ("peter-panning").
   //
-  // With a first-hit map and solids that only cast (solids.js sets
-  // receiveShadow = false), neither classic acne fix is needed anymore:
+  // With a first-hit map and casters that do not receive shadows, neither
+  // classic acne fix is needed anymore:
   //   - `bias` stays 0. Constant depth bias drags the whole silhouette off
   //     its contact (Peter Panning) and only ever masks acne that the
   //     first-hit map does not have;
   //   - `normalBias` stays 0. Sliding the lookup along the receiver normal
-  //     opens a lit seam at every caster base, which is exactly the peter-
-  //     panning this rig had to kill.
-  // Verified at sun elevations from 80 deg down to 18 deg: contacts stay
-  // glued with no seam and no acne line.
+  //     opens a lit seam at every caster base, which is exactly the
+  //     peter-panning this rig had to kill.
+  // Verified at sun elevations from 80 deg down to 18 deg on the 2 cm single
+  // map, and re-verified per cascade once the city rig landed (cascade 0 is
+  // ~5 cm/texel; the far bands are coarse but their receivers are far or
+  // fog-veiled, where the first-hit margin still dwarfs a texel).
   sun.shadow.bias = 0;
   sun.shadow.normalBias = 0;
   // PCF filters with a 5-tap Vogel disk whose width is `radius` in shadow-map
-  // texels: 2 texels (~4 cm at 4096/+-40 m) gives a soft penumbra without
-  // turning the shadow into a blur.
+  // texels: 2 texels gives a soft penumbra without turning the shadow into a
+  // blur, and hides the coarse far cascades' texel steps.
   sun.shadow.radius = 2;
 
   scene.add(hemi);
   scene.add(sun);
-  scene.add(sun.target);
 
   renderer.shadowMap.enabled = true;
   // In r186+ PCFShadowMap *is* the soft filter (Vogel disk, width = shadow.radius);
@@ -70,7 +62,9 @@ export function createLighting({ scene, renderer }) {
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.shadowMap.autoUpdate = false; // we drive needsUpdate ourselves (throttle)
 
-  // Sun direction from azimuth/elevation (degrees).
+  // Sun direction from azimuth/elevation (degrees). A SunLight has no target:
+  // its direction is its world position, normalised, so only the direction
+  // matters — the shadow cameras are fitted from the view frustum instead.
   let azimuth = -35;
   let elevation = 55;
   const dir = new THREE.Vector3();
@@ -79,7 +73,7 @@ export function createLighting({ scene, renderer }) {
     const az = (azimuth * Math.PI) / 180;
     const el = (elevation * Math.PI) / 180;
     dir.set(Math.cos(el) * Math.sin(az), Math.sin(el), Math.cos(el) * Math.cos(az));
-    sun.position.copy(dir).multiplyScalar(160);
+    sun.position.copy(dir);
   }
   applySunDir();
 
@@ -87,21 +81,18 @@ export function createLighting({ scene, renderer }) {
   let lastSnap = null;
   let lastSolids = -1;
 
-  // World-space texel size of one shadow-map pixel at the current extent.
-  function texelWorld() {
-    return ((cam.right - cam.left) / sun.shadow.mapSize.x);
-  }
+  // Grid the shadow map is refitted on. Matches cascade 0's texel size at the
+  // default mapSize so the map never goes stale by more than a texel while
+  // walking (walking speed ~1.5 m/s => a refit every few frames at most).
+  const SNAP = 0.04;
 
-  /** Fit the shadow camera to the player and snap to the texel grid. */
+  /** Fit the shadow cameras to the view frustum and snap to the texel grid. */
   function update(playerPos, solidsCount) {
-    // Keep the shadow volume centred on the player, snapped so texels align
-    // to a world grid as they move (kills shadow-map shimmer).
-    const t = texelWorld();
-    const sx = Math.round(playerPos.x / t) * t;
-    const sz = Math.round(playerPos.z / t) * t;
-    sun.target.position.set(sx, 0, sz);
-    sun.position.set(sx + dir.x * 160, dir.y * 160, sz + dir.z * 160);
-    sun.target.updateMatrixWorld();
+    // Snap to a world grid as the player moves so texels stay aligned to it
+    // (kills shadow-map shimmer); the per-cascade light-space snapping in
+    // SunLightShadow.updateMatrices handles the rest.
+    const sx = Math.round(playerPos.x / SNAP) * SNAP;
+    const sz = Math.round(playerPos.z / SNAP) * SNAP;
 
     const moved = !lastSnap || Math.abs(lastSnap.x - sx) > 1e-6 || Math.abs(lastSnap.z - sz) > 1e-6;
     lastSnap = { x: sx, z: sz };

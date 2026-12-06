@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { enableSunCascades } from './sunlight.js';
 
 export const WORLD = {
   zenithColor: 0xa7a7a7,   // top of the sky gradient (slightly deeper overcast grey)
@@ -104,6 +105,9 @@ export function createWorld(scene) {
         #include <colorspace_fragment>`
       );
   };
+  // The vendored sun-shadow chunk hard-codes 2 cascades; opt this receiver in
+  // to the rig's 3 (src/sunlight.js chains onto the hook above).
+  enableSunCascades(material);
 
   const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(WORLD.groundSize, WORLD.groundSize),
