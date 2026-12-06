@@ -28,6 +28,8 @@ way while the console owns the mouse.
 | ------------------- | ---------------------------------------------- |
 | `help`              | list commands                                  |
 | `box [x z w d h]`   | spawn a solid box (no args: 2×2×3, 3 m ahead)  |
+| `block <path>`      | load a city block asset (no args: the spike block) |
+| `clearblock`        | unload the block, keeping hand-placed boxes    |
 | `clear`             | remove all boxes                               |
 | `tp x z [yaw]`      | teleport                                       |
 | `look yaw [pitch]`  | set camera angles                              |
@@ -205,8 +207,97 @@ still empty, so collision bugs surface now instead of after 400 buildings:
 Verified headlessly: head-on stop lands exactly on face + radius, diagonal
 approach slides along the face plane, clear restores free movement.
 
-Next city steps, in order: instancing pipeline → seeded district generator →
-chunk streaming → detail pass.
+Next city steps, in order: ~~instancing pipeline~~ → **real-block spike** (done,
+below) → shadow strategy for a city → chunk streaming → sourced-asset dressing.
+
+## City groundwork, step 2: the real-block spike
+
+Goal: "an open-world detailed city based on a real city." Before building any
+streaming, LOD or instancing machinery, prove the *shape* of the data path on one
+real block and measure what it costs. The machinery built against a guess gets
+rebuilt; the machinery built against a measurement does not.
+
+```sh
+node scripts/fetch-block.js --out=assets/blocks/midtown.json   # OSM -> asset
+npm start                                                      # then:
+#   http://localhost:8080/?block=1                             # renders it
+```
+
+Fetches Midtown Manhattan from OpenStreetMap (145 buildings, 5 courtyards,
+tallest 443.2 m — the Empire State Building, which is also the frame origin, so
+the data can be checked by eye against reality). Extrudes the footprints,
+collides them, and renders the whole block in **1 draw call / 3,052 triangles**.
+
+### The world frame (`src/geo.js`)
+
+Written down once, because it leaks into every asset origin, collider, shadow
+fit and streaming tile — a one-line change now, a rewrite later.
+
+- 1 unit = 1 m, Y up, `+X` = east, **`-Z` = north** (so yaw 0 faces north).
+- Origin: 40.74844, -73.98566 (Empire State Building).
+- Equirectangular projection about the origin using WGS84 per-degree arc
+  lengths. **Deliberately not Web Mercator**: Mercator scales distance by
+  1/cos(lat), so a Mercator-metre city is silently stretched — 1.28× at Lisbon,
+  1.32× at New York — making every in-game distance wrong.
+- `toWorld`/`toGeo` are exact inverses (the inverse iterates to a fixed point;
+  round-trip error ~0.5 nm at 20 km). Regression-tested.
+
+### Collision: footprints, not bounding boxes (`src/solids.js`)
+
+Buildings collide as **polygon prisms** — a flat edge list resolved
+circle-vs-segment, with the footprint's bounding box run first as a broad phase.
+An AABB per building would collide with *empty air* at the notch of an L-shape
+and let you clip into any facade running diagonally to the grid. Both cases are
+regression-tested against synthetic L and 45° footprints.
+
+Two consequences worth knowing:
+
+- **Buildings are hollow shells as far as collision is concerned.** Resolving
+  against a boundary is right for walking a city, but a player 50 m inside the
+  Empire State Building is not colliding with anything, so `resolve` correctly
+  does nothing. `solids.escape(pos, r)` walks to the nearest wall and steps out,
+  and `main.js` calls it after a block load — the spike block contains its own
+  origin, so without it you spawn inside a lobby and walk around in it forever.
+- **Verticality is represented but unused.** Every collider carries `yMin`/`yMax`
+  and `resolve` accepts an optional player Y span, defaulting to "everything"
+  (which reproduces the old behaviour exactly). When floors and stairs land, the
+  controller passes its real span and upper storeys stop colliding — an
+  extension, not a second collider system.
+
+### What the spike measured
+
+| | |
+| --- | --- |
+| buildings / courtyards | 145 / 5 |
+| triangles, whole block | 3,052 |
+| draw calls, whole block | **1** (merged per chunk) |
+| vertices per building, avg | 7.3 after 0.35 m simplification |
+| block extent | 624 × 492 m |
+
+145 buildings in one draw call means **merging, not instancing, is the primary
+batching primitive** for real footprint data — a footprint is unique geometry and
+cannot be instanced. Instancing stays the right tool for genuinely repeated
+props (streetlights, signals, benches, window modules), which is what the
+original "instancing pipeline" note should have said.
+
+### Known limitations, found by doing it
+
+- **The shadow rig does not scale to a city.** `lighting.js` fits a ±40 m ortho
+  volume around the player with `far = 320`. Buildings beyond 40 m are outside
+  the frustum and cast nothing, and the massing does not receive shadows at all
+  (the "casters don't receive" rule in `solids.js`, which exists to kill a PCF
+  dither). Net effect: a city with no building-on-building shadows, which is the
+  single most recognizable thing about a real city. This needs a strategy —
+  cascaded or tiled extents, plus a way to let casters receive — before the city
+  will read as real. It is the next step, not a detail pass.
+- **View budget contradicts the goal.** `far = 600`, `Fog(60, 380)`. Fine for an
+  endless plain; a city has kilometre sightlines. Raising it is trivial but it
+  is what makes streaming and LOD mandatory, so it should be deliberate.
+- **Merging conflicts with sourced assets.** Geometries only merge within one
+  material, and a modelled building has many. Expect per-chunk merging to give
+  way to instancing + an atlas + per-building culling once real models arrive.
+- OSM `building:part` relations (facade parts) are fetched and skipped with a
+  warning rather than silently dropped.
 
 ## In-page panel (bottom right)
 

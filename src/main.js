@@ -4,6 +4,7 @@ import { createLighting } from './lighting.js';
 import { Player, PLAYER_DEFAULTS, PLAYER_RADIUS } from './player.js';
 import { createDebug } from './debug.js';
 import { createSolids } from './solids.js';
+import { createBlock } from './block.js';
 import { createUI } from './ui.js';
 import { createMenu } from './menu.js';
 import { createDevConsole } from './console.js';
@@ -34,8 +35,9 @@ camera.rotation.order = 'YXZ';
 const world = createWorld(scene);
 const lighting = createLighting({ scene, renderer });
 const solids = createSolids(scene);
+const block = createBlock({ scene, solids });
 const player = new Player(camera, canvas);
-const debug = createDebug({ renderer, player, world, solids, lighting });
+const debug = createDebug({ renderer, player, world, solids, lighting, block });
 const ui = createUI({ renderer, scene, camera, debugApi: debug.api });
 const devconsole = createDevConsole({ player, world, solids, lighting, debugApi: debug.api, uiApi: ui });
 const menu = createMenu({ player, world, solids, renderer, scene, camera, debugApi: debug.api, uiApi: ui, consoleApi: devconsole });
@@ -84,6 +86,45 @@ const grain = q.get('grain');
 if (grain != null) world.setGrain(Number(grain));
 if (q.get('box') === '1') solids.addBox(0, -8, 4, 2, 3); // test solid in front of spawn
 
+// ?block=1 loads the spike block, ?block=<path> loads any asset produced by
+// scripts/fetch-block.js. The load is async, so `ready` (which shot.js waits
+// on) is held until it settles — otherwise a screenshot can race the fetch and
+// capture an empty world, which reads as "the loader is broken" when it isn't.
+let blockSettled = true;
+const blockParam = q.get('block');
+if (blockParam) {
+  const url = blockParam === '1' ? 'assets/blocks/midtown.json' : blockParam;
+  blockSettled = false;
+  block
+    .load(url)
+    .then((info) => {
+      // A footprint can contain the spawn (the spike block is anchored on the
+      // Empire State Building, so it does). Buildings collide as boundaries,
+      // not volumes, so nothing would otherwise push the player back onto the
+      // street — they would simply walk around inside the lobby forever.
+      if (solids.escape(player.position, PLAYER_RADIUS)) {
+        console.log('[block] spawn was inside a footprint; moved to the nearest street');
+      }
+      if (info) {
+        console.log(
+          '[block]',
+          info.buildings,
+          'buildings,',
+          info.triangles,
+          'tris,',
+          info.drawCalls,
+          'draw calls'
+        );
+      }
+    })
+    .catch((e) => {
+      console.error('[block] load failed:', e.message);
+    })
+    .finally(() => {
+      blockSettled = true;
+    });
+}
+
 function d2r(d) {
   return (d * Math.PI) / 180;
 }
@@ -93,7 +134,7 @@ setTimeout(() => document.getElementById('hint')?.classList.add('fade'), 9000);
 
 // Manual timing (THREE.Clock is deprecated in r187).
 let last = performance.now();
-let firstFrame = true;
+let frames = 0;
 
 renderer.setAnimationLoop(() => {
   const now = performance.now();
@@ -108,10 +149,10 @@ renderer.setAnimationLoop(() => {
   debug.tick(dt);
   ui.tick(dt);
 
-  if (firstFrame) {
-    firstFrame = false;
+  frames++;
+  if (!debug.api.ready && blockSettled && frames > 1) {
     debug.api.ready = true; // shot.js waits for this before acting
   }
 });
 // Internal hook for headless debugging (scripts/shot.js --eval).
-window.__dev = { renderer, scene, camera, player, world, lighting, solids, menu, console: devconsole };
+window.__dev = { renderer, scene, camera, player, world, lighting, solids, block, menu, console: devconsole };

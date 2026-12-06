@@ -9,7 +9,7 @@ const round = (v, p = 2) => Number(v.toFixed(p));
  * Debug overlay (F3) plus the window.DEBUG API used for headless
  * screenshots and scripted actions (see scripts/shot.js).
  */
-export function createDebug({ renderer, player, world, solids, lighting }) {
+export function createDebug({ renderer, player, world, solids, lighting, block }) {
   const hud = document.getElementById('hud');
   const hudText = document.getElementById('hud-text');
   const spark = document.getElementById('hud-spark');
@@ -52,6 +52,14 @@ export function createDebug({ renderer, player, world, solids, lighting }) {
         muted: audio.isMuted(),
         grain: round(world.grainMult, 2),
         solids: solids.count,
+        block: block && block.info
+          ? {
+              buildings: block.info.buildings,
+              triangles: block.info.triangles,
+              drawCalls: block.info.drawCalls,
+              tallest: block.info.tallest,
+            }
+          : null,
         grid: world.gridOn,
         hud: hudVisible,
         shadows: lighting.shadowsOn,
@@ -106,6 +114,20 @@ export function createDebug({ renderer, player, world, solids, lighting }) {
 
     clearSolids() {
       solids.clear();
+    },
+
+    /**
+     * Load a city block asset produced by scripts/fetch-block.js. Resolves with
+     * the cost record (buildings, triangles, draw calls) so the numbers are
+     * readable straight from the in-page console.
+     */
+    loadBlock(url = 'assets/blocks/midtown.json') {
+      return block.load(url);
+    },
+
+    /** Unload the block, leaving hand-placed test boxes untouched. */
+    clearBlock() {
+      block.clear();
     },
 
     setGrid(on) {

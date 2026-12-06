@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { PLAYER_RADIUS } from './player.js';
 
 /**
  * In-page developer console — backquote (`) or the panel's "con" button.
@@ -91,6 +92,33 @@ export function createDevConsole({ player, world, solids, lighting, debugApi, ui
       run() {
         solids.clear();
         print('solids: 0');
+      },
+    },
+    block: {
+      usage: '[path]',
+      desc: 'load a city block asset (no args: the spike block)',
+      async run(args) {
+        const url = args[0] || 'assets/blocks/midtown.json';
+        print(`loading ${url} …`);
+        const info = await debugApi.loadBlock(url);
+        print(
+          `block: ${info.buildings} buildings, ${info.triangles} tris, ` +
+            `${info.drawCalls} draw call(s), tallest ${info.tallest} m`
+        );
+        // Buildings are collision boundaries, not volumes, so a spawn that
+        // lands inside a footprint would otherwise stay there. Same recovery
+        // main.js applies after a load.
+        if (solids.escape && solids.escape(player.position, PLAYER_RADIUS)) {
+          print('spawn was inside a footprint; moved to the nearest street');
+        }
+      },
+    },
+    clearblock: {
+      usage: '',
+      desc: 'unload the city block, keeping hand-placed boxes',
+      run() {
+        debugApi.clearBlock();
+        print('block cleared');
       },
     },
     tp: {

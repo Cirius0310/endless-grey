@@ -251,6 +251,147 @@ await test('empty world baseline walk ~5.0 m per 2 s', async () => {
   return r.distance > 4.8 && r.distance < 5.2 ? true : r;
 });
 
+// ======================= City: footprints, prisms =============================
+// The spike block is real OpenStreetMap data (Midtown Manhattan), fetched
+// offline by scripts/fetch-block.js and committed under assets/blocks/. These
+// assertions are what stop the data path rotting: if the loader, the projection
+// or the prism collider regresses, one of them fails here rather than showing
+// up as "the city looks wrong" much later.
+
+await test('block asset loads and reports its cost', async () => {
+  const info = await ev(() => DEBUG.loadBlock('assets/blocks/midtown.json'));
+  await ev(() => DEBUG.clearBlock());
+  if (!info) return 'no info';
+  return info.buildings > 100 && info.drawCalls === 1 && info.triangles > 1000 ? true : info;
+});
+
+await test('block merges to a single draw call', async () => {
+  await ev(() => DEBUG.loadBlock('assets/blocks/midtown.json'));
+  const calls = await ev(() => __dev.renderer.info.render.calls);
+  await ev(() => DEBUG.clearBlock());
+  // ground + sky + massing, plus the shadow caster pass when it is live
+  return calls <= 4 ? true : calls;
+});
+
+await test('every footprint becomes a collider', async () => {
+  await ev(() => DEBUG.loadBlock('assets/blocks/midtown.json'));
+  const n = await ev(() => __dev.solids.count);
+  await ev(() => DEBUG.clearBlock());
+  return n > 100 ? true : n;
+});
+
+await test('clearBlock leaves hand-placed boxes alone', async () => {
+  // NB: the box must be added in its own evaluate(). A multi-statement arrow
+  // body returns undefined, so a loadBlock() inside it is fire-and-forget and
+  // the mesh leaks into the scene for every test that runs afterwards.
+  await ev(() => { DEBUG.clearSolids(); __dev.solids.addBox(0, -8, 4, 2, 3); });
+  await ev(() => DEBUG.loadBlock('assets/blocks/midtown.json'));
+  const withBlock = await ev(() => __dev.solids.count);
+  await ev(() => DEBUG.clearBlock());
+  const after = await ev(() => __dev.solids.count);
+  await ev(() => DEBUG.clearSolids());
+  return withBlock > after && after === 1 ? true : { withBlock, after };
+});
+
+await test('L-shaped footprint leaves its notch walkable (an AABB would fill it)', async () => {
+  // (15,15) sits inside the bounding box of this L but outside the L itself.
+  // A box collider would push the player out; a footprint collider must not.
+  const r = await ev(() => {
+    DEBUG.clearSolids();
+    __dev.solids.addPrism([[0, 0], [20, 0], [20, 10], [10, 10], [10, 20], [0, 20], [0, 0]], 30);
+    const p = { x: 15, z: 15 };
+    __dev.solids.resolve(p, 0.35);
+    const notchClear = Math.hypot(p.x - 15, p.z - 15) < 1e-6;
+    DEBUG.clearSolids();
+    return { notchClear };
+  });
+  return r.notchClear ? true : r;
+});
+
+await test('diagonal footprint wall stops the player at radius distance', async () => {
+  // A wall rotated 45 degrees to the world axes: the case an AABB gets wrong.
+  const r = await ev(() => {
+    DEBUG.clearSolids();
+    const s = Math.SQRT1_2 * 10;
+    __dev.solids.addPrism([[0, 0], [s, -s], [s + 6, -s + 6], [6, 6], [0, 0]], 30);
+    const p = { x: 4, z: -3.4 }; // just on the outside of the diagonal face
+    __dev.solids.resolve(p, 0.35);
+    // Distance from the line x + z = 0 must end up >= radius
+    const dist = Math.abs(p.x + p.z) / Math.SQRT2;
+    DEBUG.clearSolids();
+    return { dist };
+  });
+  return r.dist >= 0.349 ? true : r;
+});
+
+await test('escape() walks a spawn inside a footprint out to the street', async () => {
+  const r = await ev(() => {
+    DEBUG.clearSolids();
+    __dev.solids.addPrism([[0, 0], [20, 0], [20, 20], [0, 20], [0, 0]], 30);
+    const p = { x: 10, z: 10 }; // dead centre, 10 m from every wall
+    const moved = __dev.solids.escape(p, 0.35);
+    const outside = p.x < 0 || p.x > 20 || p.z < 0 || p.z > 20;
+    DEBUG.clearSolids();
+    return { moved, outside, p };
+  });
+  return r.moved && r.outside ? true : r;
+});
+
+await test('escape() is idempotent and leaves outside points alone', async () => {
+  const r = await ev(() => {
+    DEBUG.clearSolids();
+    __dev.solids.addPrism([[0, 0], [20, 0], [20, 20], [0, 20], [0, 0]], 30);
+    const p = { x: 10, z: 10 };
+    __dev.solids.escape(p, 0.35);
+    const first = { ...p };
+    __dev.solids.escape(p, 0.35);
+    const stable = Math.hypot(p.x - first.x, p.z - first.z) < 1e-9;
+    const q = { x: 500, z: 500 };
+    const untouched = __dev.solids.escape(q, 0.35) === false && q.x === 500;
+    DEBUG.clearSolids();
+    return { stable, untouched };
+  });
+  return r.stable && r.untouched ? true : r;
+});
+
+await test('world frame: north is -Z and a degree of latitude is ~111 km', async () => {
+  const r = await ev(async () => {
+    const m = await import('./src/geo.js');
+    const f = m.createFrame({ lat: 40.74844, lon: -73.98566 });
+    const [, zNorth] = f.toWorld(41.74844, -73.98566);
+    const [xEast] = f.toWorld(40.74844, -72.98566);
+    const [lat, lon] = f.toGeo(1000, -1000);
+    const [bx, bz] = f.toWorld(lat, lon);
+    return {
+      northIsMinusZ: zNorth < 0,
+      eastIsPlusX: xEast > 0,
+      degLat: -zNorth,
+      degLon: xEast,
+      roundTrip: Math.hypot(bx - 1000, bz + 1000),
+    };
+  });
+  const ok =
+    r.northIsMinusZ &&
+    r.eastIsPlusX &&
+    r.degLat > 110000 && r.degLat < 112000 &&
+    r.degLon > 83000 && r.degLon < 86000 &&
+    r.roundTrip < 1e-6; // toWorld/toGeo must be exact inverses, not merely close
+  return ok ? true : r;
+});
+
+await test('height precedence: explicit height beats building:levels', async () => {
+  const r = await ev(async () => {
+    const m = await import('./src/geo.js');
+    return {
+      both: m.resolveHeight({ height: '443.2', 'building:levels': '102' }),
+      levels: m.resolveHeight({ 'building:levels': '5' }),
+      junk: m.resolveHeight({ height: 'yes' }),
+      missing: m.resolveHeight({}),
+    };
+  });
+  return r.both === 443.2 && r.levels === 15 && r.junk === 10 && r.missing === 10 ? true : r;
+});
+
 // ============================ UI / toggles ====================================
 await test('F3 toggles the HUD', async () => {
   const r = await ev(() => {
