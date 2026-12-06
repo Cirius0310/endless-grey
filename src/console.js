@@ -203,7 +203,7 @@ export function createDevConsole({ player, world, solids, lighting, debugApi, ui
       },
     },
     light: {
-      usage: 'shadows on|off | map 512..4096 | filter basic|pcf|soft | sun az el | int sun hemi',
+      usage: 'shadows on|off | map 512..4096 | filter basic|pcf|soft | radius n | sun az el | int sun hemi',
       desc: 'sun + shadow controls',
       run(args) {
         const sub = (args[0] ?? '').toLowerCase();
@@ -217,10 +217,22 @@ export function createDevConsole({ player, world, solids, lighting, debugApi, ui
           print(`shadow map ${debugApi.stats().shadowMap}`);
         } else if (sub === 'filter') {
           const t = (args[1] ?? '').toLowerCase();
-          const map = { basic: THREE.BasicShadowMap, pcf: THREE.PCFShadowMap, soft: THREE.PCFSoftShadowMap };
-          if (!(t in map)) throw new Error('filter: expected basic|pcf|soft');
-          lighting.setFilter(map[t]);
-          print(`shadow filter ${t}`);
+          // r186+: PCFShadowMap *is* the soft Vogel-disk filter (kernel width =
+          // radius); PCFSoftShadowMap is deprecated and falls back to unfiltered
+          // Basic, so "soft" means PCF with a wider kernel.
+          const presets = {
+            basic: [THREE.BasicShadowMap, 1],
+            pcf: [THREE.PCFShadowMap, 1],
+            soft: [THREE.PCFShadowMap, 4],
+          };
+          if (!(t in presets)) throw new Error('filter: expected basic|pcf|soft');
+          const [type, radius] = presets[t];
+          lighting.setFilter(type);
+          lighting.setRadius(radius);
+          print(`shadow filter ${t} (radius ${lighting.radius})`);
+        } else if (sub === 'radius') {
+          lighting.setRadius(needNum(args, 1, 'n'));
+          print(`shadow radius ${lighting.radius}`);
         } else if (sub === 'sun') {
           const az = args[1] !== undefined ? needNum(args, 1, 'az') : null;
           const el = args[2] !== undefined ? needNum(args, 2, 'el') : null;
@@ -234,7 +246,7 @@ export function createDevConsole({ player, world, solids, lighting, debugApi, ui
           );
           print(`intensity sun ${lighting.sun.intensity} hemi ${lighting.hemi.intensity}`);
         } else {
-          print('light shadows on|off | map N | filter basic|pcf|soft | sun az el | int sun hemi');
+          print('light shadows on|off | map N | filter basic|pcf|soft | radius n | sun az el | int sun hemi');
         }
       },
     },

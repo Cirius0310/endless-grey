@@ -130,6 +130,10 @@ export function createDebug({ renderer, player, world, solids, lighting }) {
       lighting.setFilter(type);
     },
 
+    setShadowRadius(n) {
+      lighting.setRadius(n);
+    },
+
     setSun(azDeg, elDeg) {
       lighting.setSun(azDeg, elDeg);
       const d = lighting.sunDir;

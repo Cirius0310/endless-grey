@@ -30,15 +30,27 @@ export function createLighting({ scene, renderer }) {
   cam.bottom = -R;
   cam.near = 1;
   cam.far = 320;
-  sun.shadow.bias = -0.0004;
+  // `bias` is in normalized depth across [near, far]: -0.0004 over a 319 m
+  // span shifts receivers ~13 cm toward the sun and detaches shadows from
+  // their casters (Peter Panning — a lit gap at the base of every box).
+  // normalBias alone handles acne here, so bias stays at 0.
+  sun.shadow.bias = 0;
   sun.shadow.normalBias = 0.04;
+  // PCF filters with a 5-tap Vogel disk whose width is `radius` in shadow-map
+  // texels. At radius 1 the kernel spans a single ~7 cm texel and reads as
+  // blocky stair-steps up close; 2 texels (~14 cm) gives a soft penumbra
+  // without turning the shadow into a blur.
+  sun.shadow.radius = 2;
 
   scene.add(hemi);
   scene.add(sun);
   scene.add(sun.target);
 
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFShadowMap; // 4-tap; Basic is cheaper but blocky
+  // In r186+ PCFShadowMap *is* the soft filter (Vogel disk, width = shadow.radius);
+  // PCFSoftShadowMap is deprecated and falls back to unfiltered Basic.
+  // BasicShadowMap is cheaper but blocky.
+  renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.shadowMap.autoUpdate = false; // we drive needsUpdate ourselves (throttle)
 
   // Sun direction from azimuth/elevation (degrees).
@@ -113,6 +125,14 @@ export function createLighting({ scene, renderer }) {
     setFilter(type) {
       renderer.shadowMap.type = type;
       renderer.shadowMap.needsUpdate = true;
+    },
+
+    /** PCF kernel width in shadow-map texels (penumbra softness). */
+    setRadius(n) {
+      sun.shadow.radius = Math.max(0, Math.min(8, Number(n) || 1));
+    },
+    get radius() {
+      return sun.shadow.radius;
     },
 
     /** Sun direction in degrees (azimuth around Y, elevation above horizon). */
