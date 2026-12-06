@@ -20,26 +20,43 @@ export function createLighting({ scene, renderer }) {
   const hemi = new THREE.HemisphereLight(0xbdbdbd, 0x8f8f8f, 1.0);
   const sun = new THREE.DirectionalLight(0xffffff, 2.2);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.mapSize.set(4096, 4096);
 
   const cam = sun.shadow.camera; // OrthographicCamera
-  const R = 70; // shadow half-extent (metres) around the player
+  // Half-extent of the ortho shadow volume (metres) around the player. Tight
+  // on purpose: at 4096 texels +-40 m is ~2 cm per texel, so silhouette steps
+  // and shadow crawl in motion stay at a pixel or two. Solids further out than
+  // this lose their shadow (the volume follows the player, so this only bites
+  // if you stand >40 m away from everything).
+  const R = 40;
   cam.left = -R;
   cam.right = R;
   cam.top = R;
   cam.bottom = -R;
   cam.near = 1;
   cam.far = 320;
-  // `bias` is in normalized depth across [near, far]: -0.0004 over a 319 m
-  // span shifts receivers ~13 cm toward the sun and detaches shadows from
-  // their casters (Peter Panning — a lit gap at the base of every box).
-  // normalBias alone handles acne here, so bias stays at 0.
+  // Caster faces render DoubleSide (solids.js), so the depth map stores the
+  // FIRST surface the light hits. That keeps a metres-wide depth margin at a
+  // ground contact: with the default BackSide pass the stored depth is the
+  // caster's exit face, which converges onto the receiver exactly where the
+  // caster meets the ground, the margin collapses to precision noise and the
+  // contact breaks into a detached lit seam ("peter-panning").
+  //
+  // With a first-hit map and solids that only cast (solids.js sets
+  // receiveShadow = false), neither classic acne fix is needed anymore:
+  //   - `bias` stays 0. Constant depth bias drags the whole silhouette off
+  //     its contact (Peter Panning) and only ever masks acne that the
+  //     first-hit map does not have;
+  //   - `normalBias` stays 0. Sliding the lookup along the receiver normal
+  //     opens a lit seam at every caster base, which is exactly the peter-
+  //     panning this rig had to kill.
+  // Verified at sun elevations from 80 deg down to 18 deg: contacts stay
+  // glued with no seam and no acne line.
   sun.shadow.bias = 0;
-  sun.shadow.normalBias = 0.04;
+  sun.shadow.normalBias = 0;
   // PCF filters with a 5-tap Vogel disk whose width is `radius` in shadow-map
-  // texels. At radius 1 the kernel spans a single ~7 cm texel and reads as
-  // blocky stair-steps up close; 2 texels (~14 cm) gives a soft penumbra
-  // without turning the shadow into a blur.
+  // texels: 2 texels (~4 cm at 4096/+-40 m) gives a soft penumbra without
+  // turning the shadow into a blur.
   sun.shadow.radius = 2;
 
   scene.add(hemi);
@@ -127,9 +144,10 @@ export function createLighting({ scene, renderer }) {
       renderer.shadowMap.needsUpdate = true;
     },
 
-    /** PCF kernel width in shadow-map texels (penumbra softness). */
+    /** PCF kernel width in shadow-map texels (penumbra softness). 0 = hard. */
     setRadius(n) {
-      sun.shadow.radius = Math.max(0, Math.min(8, Number(n) || 1));
+      const v = Number(n);
+      sun.shadow.radius = Number.isFinite(v) ? Math.max(0, Math.min(8, v)) : 2;
     },
     get radius() {
       return sun.shadow.radius;

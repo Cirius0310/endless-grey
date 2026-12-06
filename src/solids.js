@@ -13,6 +13,19 @@ export function createSolids(scene) {
   const colliders = [];
   const meshes = [];
   const material = new THREE.MeshLambertMaterial({ color: 0x8a8a8a });
+  // Cast from every face so the shadow depth map stores the FIRST surface the
+  // light hits on each ray (nearest depth wins the depth test). With the
+  // default BackSide pass the map holds the exit face instead, and where a
+  // caster meets the ground that exit point converges onto the receiver: the
+  // depth margin collapses and the contact breaks into a detached lit seam.
+  // See the bias/normalBias notes in lighting.js.
+  material.shadowSide = THREE.DoubleSide;
+  // Solids cast but do not RECEIVE shadows. A caster's lit face is coplanar
+  // with its own texels in the map, so its PCF taps compare depth against
+  // itself and the per-pixel rotated Vogel disk averages that equality into
+  // a woven dither; no bias removes it (equality is exact), and normalBias
+  // re-opens the contact seam. Only the ground receives, where the first-hit
+  // map has a metres-wide margin at every contact.
 
   const api = {
     get count() {
@@ -30,7 +43,7 @@ export function createSolids(scene) {
       const mesh = new THREE.Mesh(geo, material);
       mesh.position.set(cx, h / 2, cz);
       mesh.castShadow = true;
-      mesh.receiveShadow = true;
+      mesh.receiveShadow = false;
       mesh.updateMatrix();
       mesh.matrixAutoUpdate = false;
       scene.add(mesh);

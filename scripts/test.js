@@ -309,7 +309,7 @@ await test('draw calls stay minimal (<=2 plain, <=3 boxed, <=4 while moving)', a
 });
 
 // ============================ lighting / shadows ==============================
-await test('shadow rig: sun casts, ground + box receive/cast', async () => {
+await test('shadow rig: sun casts, ground receives/casts, box casts but does not receive', async () => {
   const r = await ev(() => {
     DEBUG.clearSolids();
     const c = __dev.solids.addBox(0, -8, 4, 2, 3);
@@ -321,13 +321,16 @@ await test('shadow rig: sun casts, ground + box receive/cast', async () => {
       sunCasts: __dev.lighting.sun.castShadow,
       groundReceives: ground.receiveShadow,
       boxCasts: boxMesh?.castShadow === true,
+      // solids cast but must not receive: a caster's lit face is coplanar with
+      // its own shadow-map texels, and PCF's rotated Vogel disk turns that
+      // self-comparison into a woven dither (see solids.js).
       boxReceives: boxMesh?.receiveShadow === true,
       hemi: __dev.lighting.hemi.isHemisphereLight === true,
       autoUpdate: __dev.renderer.shadowMap.autoUpdate,
     };
   });
   await ev(() => DEBUG.clearSolids());
-  return r.sunCasts && r.groundReceives && r.boxCasts && r.boxReceives && r.hemi && r.autoUpdate === false ? true : r;
+  return r.sunCasts && r.groundReceives && r.boxCasts && r.boxReceives === false && r.hemi && r.autoUpdate === false ? true : r;
 });
 
 await test('DEBUG.setShadows toggles sun.castShadow and stats', async () => {

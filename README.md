@@ -74,16 +74,31 @@ blurred world) offers **Start** and **Settings**.
   each shadow-casting light adds one caster pass + one receiver lookup, so we
   keep exactly one.
 - **Fitted, snapped, throttled shadow camera.** The ortho shadow volume is
-  fitted tight to the visible region around the player (~70 m, not the world),
-  snapped to the shadow-map texel grid so it never shimmers, and updated only
-  when you cross a texel step or solids change (`shadowMap.autoUpdate = false`
-  + `needsUpdate` on move). Standing still costs **zero** shadow draw calls;
-  walking adds exactly one caster pass per caster group.
-- **PCF filtering** (4-tap) at a 2048² map by default — soft-ish edges without
-  the extra blur passes of `PCFSoftShadowMap` or the bleeding of `VSM`.
+  fitted tight to the visible region around the player (~80 m across, not the
+  world), snapped to the shadow-map texel grid so it never shimmers, and
+  updated only when you cross a texel step or solids change
+  (`shadowMap.autoUpdate = false` + `needsUpdate` on move). Standing still
+  costs **zero** shadow draw calls; walking adds exactly one caster pass per
+  caster group.
+- **First-hit depth map, no biases.** Casters render `DoubleSide`, so the map
+  stores the first surface each light ray hits. The default `BackSide` pass
+  stores the far face instead, and at a ground contact that exit point
+  converges onto the receiver — the depth margin collapses and the shadow
+  detaches from its caster's base (peter-panning). With first-hit depth,
+  `bias` and `normalBias` both stay at 0 (they were the peter-pan sources) and
+  contacts stay glued from steep to grazing suns.
+- **Solids cast but do not receive.** A caster's lit face is coplanar with its
+  own shadow-map texels; PCF's per-pixel rotated Vogel disk averages that
+  self-comparison into a woven dither, and no bias removes it (equality is
+  exact). Only the ground receives, where the first-hit map has a metres-wide
+  margin at every contact.
+- **PCF filtering** (5-tap Vogel disk, width = `light radius` texels) on a
+  4096² map over the ±40 m volume — ~2 cm per texel, so silhouette steps and
+  shadow crawl in motion stay at a pixel or two, with a soft penumbra and
+  without the extra blur passes of `PCFSoftShadowMap` or the bleeding of `VSM`.
 - The ground is a `MeshLambertMaterial` (lit, shadow-receiving) with the
   procedural grain + grid injected via `onBeforeCompile`, so it keeps its one
-  draw call while now reacting to light. Boxes cast and receive.
+  draw call while now reacting to light. Boxes cast; the ground receives.
 
 Tune it live with the **`light`** console command or the settings pane:
 
