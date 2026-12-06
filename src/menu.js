@@ -2,10 +2,12 @@ import { saveSettings } from './settings.js';
 import * as audio from './audio.js';
 
 /**
- * Title menu shown before the world starts (and as the pause screen when
- * pointer lock is lost). Start / Settings; settings controls write through
- * the same paths as the in-game hotkeys and DEBUG API, so persistence and
- * the debug surface stay consistent.
+ * Title menu shown before the world starts. Esc opens it — but only while
+ * the cursor is already visible: losing pointer lock (Esc while captured)
+ * just reveals the cursor so the panel's shot/rec buttons stay reachable,
+ * and Esc closes the console without any menu in between. Start / Settings;
+ * settings controls write through the same paths as the in-game hotkeys and
+ * DEBUG API, so persistence and the debug surface stay consistent.
  */
 export function createMenu({ player, world, solids, renderer, scene, camera, debugApi, uiApi, consoleApi }) {
   const menu = document.getElementById('menu');
@@ -99,12 +101,30 @@ export function createMenu({ player, world, solids, renderer, scene, camera, deb
   if (!uiApi.hasUi) hide();
   else sync();
 
-  // Pause: Esc / lost pointer lock brings the menu back — unless the console
-  // deliberately released the lock, and never while a menu is already up.
+  // Losing pointer lock (Esc, tab switch) only reveals the cursor — it never
+  // pops the menu, so the panel's shot/rec buttons stay reachable.
   player.onLockChange = (isLocked) => {
     locked = isLocked;
-    if (!isLocked && !visible && uiApi.hasUi && !consoleApi?.visible) show('main');
   };
+
+  // Esc: close the console if it's open; otherwise reveal the cursor when the
+  // pointer is locked; only with the cursor already visible does Esc open the
+  // menu. (Chrome swallows the Esc keydown that releases the lock and only
+  // fires pointerlockchange, handled above; browsers that deliver the keydown
+  // land in the player.locked branch — either way the menu stays down.)
+  window.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || !uiApi.hasUi) return;
+    if (consoleApi?.visible) {
+      consoleApi.close(false); // just close it; cursor stays free, no menu
+      return;
+    }
+    if (visible) return; // menu already up
+    if (player.locked) {
+      document.exitPointerLock(); // reveal the cursor, no menu
+      return;
+    }
+    show('main');
+  });
 
   return {
     show,

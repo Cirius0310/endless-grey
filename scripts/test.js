@@ -559,16 +559,46 @@ await test('settings shadows + sun controls apply and persist', async () => {
     persisted.shadows === false && persisted.sun.elevation === 20 ? true : { applied, persisted };
 });
 
-await test('losing pointer lock re-shows the menu (pause)', async () => {
+await test('losing pointer lock reveals the cursor but keeps the menu down', async () => {
   await page.goto(BASE, { waitUntil: 'load' });
   await ready();
-  await ev(() => document.getElementById('menu-start').click());
+  await ev(() => {
+    window.__relocks = 0;
+    __dev.player.requestLock = () => { window.__relocks++; };
+    document.getElementById('menu-start').click();
+  });
   await sleep(100);
   const hidden = await ev(() => document.getElementById('menu').hidden);
-  // simulate the browser dropping pointer lock (Esc / pause)
+  // simulate the browser dropping pointer lock (Esc / pause): cursor back,
+  // but the menu must not pop over the panel's shot/rec buttons
   await ev(() => __dev.player.onLockChange(false));
   const shown = await ev(() => !document.getElementById('menu').hidden);
-  return hidden === true && shown === true ? true : { hidden, shown };
+  return hidden === true && shown === false ? true : { hidden, shown };
+});
+
+await test('esc opens the menu only when the cursor is visible', async () => {
+  await page.goto(BASE, { waitUntil: 'load' });
+  await ready();
+  await ev(() => {
+    window.__relocks = 0;
+    __dev.player.requestLock = () => { window.__relocks++; };
+    document.getElementById('menu-start').click();
+  });
+  await sleep(50);
+  // cursor visible (not locked): esc opens the menu
+  await page.keyboard.press('Escape');
+  const menuUp = await ev(() => !document.getElementById('menu').hidden);
+  // hide the menu again via Start (requestLock is stubbed above)
+  await ev(() => document.getElementById('menu-start').click());
+  await sleep(50);
+  // cursor hidden (pointer locked): esc reveals the cursor, never the menu
+  await ev(() => { __dev.player.locked = true; });
+  await page.keyboard.press('Escape');
+  const stillDown = await ev(() => document.getElementById('menu').hidden);
+  // the lock actually dropping changes nothing either
+  await ev(() => __dev.player.onLockChange(false));
+  const stillDown2 = await ev(() => document.getElementById('menu').hidden);
+  return menuUp && stillDown && stillDown2 ? true : { menuUp, stillDown, stillDown2 };
 });
 
 await test('?ui=0 skips the menu entirely (harness path)', async () => {
@@ -624,6 +654,29 @@ await test('console: help, js, history, escape', async () => {
   await page.keyboard.press('Escape');
   const closed = await ev(() => document.getElementById('console').hidden);
   return help && jsr && hist === 'js 6*7' && closed === true ? true : { help, jsr, hist, closed };
+});
+
+await test('console: esc closes it without re-locking or opening the menu', async () => {
+  await page.goto(BASE, { waitUntil: 'load' });
+  await ready();
+  await ev(() => {
+    window.__relocks = 0;
+    __dev.player.requestLock = () => { window.__relocks++; };
+    document.getElementById('menu-start').click(); // menu down, "locked"
+  });
+  await sleep(50);
+  await ev(() => {
+    window.__relocks = 0;
+    __dev.player.locked = true; // console "opened from a locked state"
+    DEBUG.openConsole();
+  });
+  await page.keyboard.press('Escape');
+  const r = await ev(() => ({
+    consoleHidden: document.getElementById('console').hidden,
+    menuHidden: document.getElementById('menu').hidden,
+    relocks: window.__relocks,
+  }));
+  return r.consoleHidden && r.menuHidden && r.relocks === 0 ? true : r;
 });
 
 await test('console: tp and pos commands', async () => {

@@ -4,7 +4,8 @@ import * as THREE from 'three';
  * In-page developer console — backquote (`) or the panel's "con" button.
  *
  * Opening releases pointer lock so the mouse is free for the text input;
- * closing re-locks if the console was opened from a locked state. Commands
+ * closing re-locks if the console was opened from a locked state (Esc closes
+ * without re-locking, leaving the cursor free). Commands
  * are a small word-based language over the DEBUG API and the world modules
  * (type `help` inside the console for the list). `js <code>` is the escape
  * hatch with __dev and DEBUG in scope.
@@ -335,7 +336,8 @@ export function createDevConsole({ player, world, solids, lighting, debugApi, ui
       run(v);
     } else if (e.key === 'Escape') {
       e.preventDefault();
-      close();
+      e.stopPropagation(); // the global Esc handler must not open the menu
+      close(false); // no re-lock: the cursor stays visible for the panel
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       if (histIndex > 0) {
