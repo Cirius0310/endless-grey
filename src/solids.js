@@ -15,8 +15,18 @@ import * as THREE from 'three';
  * Wrapping one in an AABB makes the player collide with *empty air* at the
  * notch of an L, and lets them clip into the real wall wherever a facade runs
  * diagonally to the grid. Resolving against the footprint's own edges is
- * correct for any shape — convex or concave — because a building is only ever
- * approached from outside, so its boundary is the whole collision surface.
+ * correct for any shape — convex or concave — because a sealed building is
+ * only ever approached from outside, so its boundary is the whole collision
+ * surface.
+ *
+ * ENTERABLE BUILDINGS
+ * A building with a planned doorway (src/facade.js planDoor) is added with
+ * `enterable: true` and a `door` plan: its outer edge under the door splits
+ * into two stubs so the opening is passable, its courtyard holes become real
+ * walls, and resolution turns two-sided — the player may stand inside the
+ * lobby, and the wall repels from whichever face they approach. `escape()`
+ * skips enterable colliders, so a spawn that lands in a lobby stays there
+ * instead of being teleported onto the street.
  *
  * The footprint's bounding box is still computed and stored, and it runs first
  * as a broad phase: 145 buildings cost one box test each, and only the handful
@@ -83,13 +93,22 @@ export function createSolids(scene) {
      * Add an arbitrary-footprint solid: a polygon prism for collision.
      *
      * @param {number[][][]} rings  rings of [x, z]; rings[0] is the outer
-     *   contour, any further rings are holes. Holes are deliberately ignored
-     *   for collision — a courtyard's inner edge is a wall you can stand
-     *   against, and treating it as a separate loop is what makes the player
-     *   collide with it correctly. Only the outer contour bounds the volume.
+     *   contour, any further rings are holes (courtyards). For a sealed
+     *   building the holes are deliberately ignored for collision — a
+     *   building is only ever approached from outside, so its outer boundary
+     *   is the whole collision surface and the courtyard stays solid ground
+     *   no one can reach. An *enterable* building (opts.enterable) appends
+     *   the hole edges instead: its courtyard is open air the player can
+     *   stand in, walled by the inner facade.
      * @param {number} height  extrusion height in metres (yMin=0 .. yMax=height)
-     * @param {{yMin?: number, yMax?: number}} [opts]  override the Y range,
-     *   e.g. for a floor slab or a mezzanine.
+     * @param {{yMin?: number, yMax?: number, tag?: string,
+     *         enterable?: boolean,
+     *         door?: {edge: number, a: number[], b: number[]}}} [opts]
+     *   `door` is a plan from src/facade.js planDoor(): the outer edge at
+     *   index `edge` is split into two stubs ending at the jambs `a` and
+     *   `b`, leaving the opening passable. Geometry and collision read the
+     *   same plan, so the door in the wall and the gap in the collider are
+     *   the same rectangle by construction.
      * @returns {object} the collider record
      */
     addPrism(rings, height, opts = {}) {
@@ -107,25 +126,51 @@ export function createSolids(scene) {
       const outer = ringList && ringList[0];
       if (!outer || outer.length < 3) return null;
 
+      const door = opts.door || null;
+      const enterable = !!opts.enterable;
+
       // Flat edge list: [ax, az, bx, bz, ...]. One allocation, no per-edge
-      // object, so the hot loop stays predictable for the GC.
-      const edges = new Float64Array((outer.length - 1) * 4);
+      // object, so the hot loop stays predictable for the GC. Assembled as a
+      // plain array first because a door splits one outer edge into two
+      // stubs and enterable buildings append courtyard walls, so the final
+      // length is not known up front.
+      const segs = [];
       let minX = Infinity;
       let maxX = -Infinity;
       let minZ = Infinity;
       let maxZ = -Infinity;
 
-      for (let i = 0, e = 0; i < outer.length - 1; i++) {
+      for (let i = 0; i < outer.length - 1; i++) {
         const [ax, az] = outer[i];
         const [bx, bz] = outer[i + 1];
-        edges[e++] = ax;
-        edges[e++] = az;
-        edges[e++] = bx;
-        edges[e++] = bz;
         if (ax < minX) minX = ax;
         if (ax > maxX) maxX = ax;
         if (az < minZ) minZ = az;
         if (az > maxZ) maxZ = az;
+        if (door && i === door.edge && Array.isArray(door.a) && Array.isArray(door.b)) {
+          // The doorway: this wall becomes two stubs ending at the jambs.
+          // The opening between them is passable; the wall either side of
+          // it still stops the player.
+          segs.push(ax, az, door.a[0], door.a[1]);
+          segs.push(door.b[0], door.b[1], bx, bz);
+        } else {
+          segs.push(ax, az, bx, bz);
+        }
+      }
+
+      if (enterable) {
+        // Courtyard walls: the inner facade of a hole, so the courtyard is
+        // standable open air instead of solid volume. The edges join the
+        // same flat list, which also makes pointInPolygon treat the
+        // courtyard as "not inside the building" — even-odd counting picks
+        // up the hole's crossings — so the inside-escape logic stays correct.
+        for (let ri = 1; ri < ringList.length; ri++) {
+          const hole = ringList[ri];
+          if (!hole || hole.length < 3) continue;
+          for (let i = 0; i < hole.length - 1; i++) {
+            segs.push(hole[i][0], hole[i][1], hole[i + 1][0], hole[i + 1][1]);
+          }
+        }
       }
 
       const collider = {
@@ -137,11 +182,15 @@ export function createSolids(scene) {
         maxZ,
         yMin: opts.yMin != null ? opts.yMin : 0,
         yMax: opts.yMax != null ? opts.yMax : height,
-        edges,
+        edges: Float64Array.from(segs),
         // Cached XY of the centroid: only consulted on the rare "player is
         // inside the polygon" branch, never in the common case.
         cx: (minX + maxX) * 0.5,
         cz: (minZ + maxZ) * 0.5,
+        // Enterable prisms are resolved two-sided (see resolvePrism) and are
+        // exempt from escape(): a lobby is a room, not a spawn trap.
+        enterable,
+        door: enterable ? door : null,
       };
       colliders.push(collider);
       return collider;
@@ -226,6 +275,11 @@ export function createSolids(scene) {
     escape(pos, radius) {
       let moved = false;
       for (const c of colliders) {
+        // Enterable buildings keep the player inside — that is the whole
+        // point of the door. escape() exists to recover spawns that landed
+        // in a sealed volume; a lobby is a room, not a trap.
+        if (c.enterable) continue;
+
         if (c.kind === 'box') {
           if (pos.x > c.minX && pos.x < c.maxX && pos.z > c.minZ && pos.z < c.maxZ) {
             const left = pos.x - c.minX;
@@ -321,9 +375,17 @@ export function createSolids(scene) {
    * Finds the closest point on the nearest edge. Outside the polygon, pushing
    * away from that point is the correct and complete response. Inside — which
    * should not happen, but spawn points and tunnelling make it happen — the
-   * same push would drive the player *deeper*, so that case is detected with a
-   * ray cast and answered by pushing toward the nearest edge instead, i.e. out
-   * through the closest wall. Mirrors the AABB inside-escape branch.
+   * same push would drive the player *deeper*, so for a sealed building that
+   * case is detected with a ray cast and answered by pushing toward the
+   * nearest edge instead, i.e. out through the closest wall. Mirrors the
+   * AABB inside-escape branch.
+   *
+   * An ENTERABLE building skips that detection entirely: the away-from-
+   * nearest-point push is two-sided, repelling from the wall on whichever
+   * side the player stands. That is exactly the model a doorway implies —
+   * the wall is solid from both faces, the opening is not a wall at all —
+   * and it needs no inside/outside question at all, because the lobby is a
+   * place the player is allowed to be.
    */
   function resolvePrism(pos, radius, c) {
     const edges = c.edges;
@@ -365,12 +427,15 @@ export function createSolids(scene) {
 
     const d = Math.sqrt(bestD2);
     if (d > 1e-9) {
-      if (pointInPolygon(pos.x, pos.z, c)) {
-        // Inside: exit through the nearest wall rather than deeper in.
+      if (!c.enterable && pointInPolygon(pos.x, pos.z, c)) {
+        // Inside a sealed building: exit through the nearest wall rather
+        // than deeper in.
         const push = (radius + d) / d;
         pos.x = bestX - (pos.x - bestX) * push;
         pos.z = bestZ - (pos.z - bestZ) * push;
       } else {
+        // Outside a sealed building, or anywhere in an enterable one:
+        // two-sided push, away from the nearest point on the boundary.
         const push = (radius - d) / d;
         pos.x += (pos.x - bestX) * push;
         pos.z += (pos.z - bestZ) * push;

@@ -9,6 +9,7 @@ import {
   unionBounds,
 } from './chunks.js';
 import { buildChunkMesh, createMassingMaterial } from './massing.js';
+import { planDoor } from './facade.js';
 
 /**
  * Chunk streaming: the city as a set of independently resident tiles.
@@ -151,7 +152,15 @@ export function createCityStream({ scene, solids, material } = {}) {
       // Per-chunk tag: this is what lets eviction remove exactly this chunk's
       // colliders and leave hand-placed boxes (tag undefined) and the spike
       // block (tag 'block') alone.
-      if (solids.addPrism(b.rings, b.height, { tag: TAG_PREFIX + c.key })) n++;
+      //
+      // The door plan is the same object the facade geometry was built from
+      // (src/facade.js planDoor is pure, so both halves agree): the collider
+      // gets a gap where the wall gets a doorway, and enterable buildings
+      // resolve two-sided so the player can stand inside.
+      const door = planDoor(b);
+      if (solids.addPrism(b.rings, b.height, door ? { tag: TAG_PREFIX + c.key, enterable: true, door } : { tag: TAG_PREFIX + c.key })) {
+        n++;
+      }
     }
     c.colliders = n;
   }

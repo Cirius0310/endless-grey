@@ -134,10 +134,11 @@ if (cityParam) {
   stream
     .load(url, player.position)
     .then((s) => {
-      // Same spawn trap as the spike loader: a footprint can contain the spawn,
-      // and buildings collide as boundaries rather than volumes, so nothing
-      // would otherwise push the player back onto the street. Settled first, so
-      // the chunk under the player has its colliders by the time we test.
+      // Same spawn check as the spike loader: a footprint can contain the
+      // spawn. Enterable buildings (with planned doors) keep the player
+      // inside — the lobby is where the walk begins — so only sealed
+      // footprints get the player moved out. Settled first, so the chunk
+      // under the player has its colliders by the time we test.
       escapeSpawnIfNeeded();
       if (s) {
         console.log(
@@ -166,11 +167,12 @@ if (cityParam) {
 
 function escapeSpawnIfNeeded() {
   // A footprint can contain the spawn (the spike block is anchored on the Empire
-  // State Building, so it does). Buildings collide as boundaries, not volumes,
-  // so nothing would otherwise push the player back onto the street — they
-  // would simply walk around inside the lobby forever.
+  // State Building, so it does). Enterable buildings keep the player inside —
+  // that is the point of the door, and the lobby is a room, not a trap — so
+  // escape() only moves the player out of sealed volumes, where nothing would
+  // otherwise push them back onto the street.
   if (solids.escape(player.position, PLAYER_RADIUS)) {
-    console.log('[city] spawn was inside a footprint; moved to the nearest street');
+    console.log('[city] spawn was inside a sealed footprint; moved to the nearest street');
   }
 }
 

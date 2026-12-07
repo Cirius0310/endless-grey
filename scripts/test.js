@@ -358,6 +358,158 @@ await test('escape() is idempotent and leaves outside points alone', async () =>
   return r.stable && r.untouched ? true : r;
 });
 
+// --- doors and interiors (src/facade.js planDoor + solids.js enterable) -------
+
+await test('planDoor: longest edge, centred, clamped dimensions', async () => {
+  const r = await ev(async () => {
+    const F = await import('./src/facade.js');
+    // 30 x 10 rectangle: the longest edge is 30 m, so the door goes there,
+    // centred, 1.9 m wide (the clamp is bestLen - 1.5, not reached here).
+    const b = { id: 1, height: 12, area: 300, rings: [[[0, 0], [30, 0], [30, 10], [0, 10], [0, 0]]] };
+    const d = F.planDoor(b);
+    return {
+      edge: d.edge,
+      width: d.width,
+      t0: d.t0,
+      t1: d.t1,
+      height: d.height,
+      normalPerp: Math.abs(d.normal[0] * (d.b[0] - d.a[0]) + d.normal[1] * (d.b[1] - d.a[1])) < 1e-9,
+      unitNormal: Math.abs(Math.hypot(d.normal[0], d.normal[1]) - 1) < 1e-9,
+    };
+  });
+  const ok =
+    r.edge === 0 &&
+    Math.abs(r.width - 1.9) < 1e-9 &&
+    Math.abs(r.t0 - (30 - 1.9) / 2) < 1e-9 &&
+    Math.abs(r.t1 - r.t0 - 1.9) < 1e-9 &&
+    Math.abs(r.height - 2.6) < 1e-9 && // min(2.6, 12 - 1.1)
+    r.normalPerp &&
+    r.unitNormal;
+  return ok ? true : r;
+});
+
+await test('planDoor: refuses buildings too small, too short or too narrow', async () => {
+  const r = await ev(async () => {
+    const F = await import('./src/facade.js');
+    const ring = (w, h) => [[[0, 0], [w, 0], [w, h], [0, h], [0, 0]]];
+    return {
+      tinyArea: F.planDoor({ id: 1, height: 10, area: 10, rings: ring(4, 4) }) === null,
+      shortHeight: F.planDoor({ id: 2, height: 3.5, area: 300, rings: ring(30, 10) }) === null,
+      shortEdges: F.planDoor({ id: 3, height: 10, area: 4, rings: ring(2, 2) }) === null,
+      valid: F.planDoor({ id: 4, height: 10, area: 300, rings: ring(30, 10) }) !== null,
+      noRings: F.planDoor({ id: 5, height: 10, area: 300 }) === null,
+    };
+  });
+  return r.tinyArea && r.shortHeight && r.shortEdges && r.valid && r.noRings ? true : r;
+});
+
+await test('planDoor is deterministic and winding-safe', async () => {
+  const r = await ev(async () => {
+    const F = await import('./src/facade.js');
+    // Scalene footprint: one unique longest edge (30 m), so reversing the
+    // winding cannot re-pick a different edge on a tie. A rectangle would —
+    // it has two equal longest edges and first-wins flips between them.
+    const b = { id: 'osm/42', height: 20, area: 400, rings: [[[0, 0], [30, 0], [34, 6], [20, 14], [0, 10], [0, 0]]] };
+    const d1 = F.planDoor(b);
+    const d2 = F.planDoor(b);
+    const same = JSON.stringify(d1) === JSON.stringify(d2);
+    // Reversed winding: the fetcher guarantees CCW-positive, but bad data
+    // must not move the door. The edge is traversed the other way, so a/b
+    // may swap ends — compare the door as a point set, plus the centre. The
+    // normal is detected outward either way (that is what the winding check
+    // in planDoor is for), so it must come out identical, not flipped.
+    const rev = { ...b, rings: [[...b.rings[0]].reverse()] };
+    const d3 = F.planDoor(rev);
+    const posSame =
+      Math.hypot(d3.a[0] - d1.b[0], d3.a[1] - d1.b[1]) < 1e-9 &&
+      Math.hypot(d3.b[0] - d1.a[0], d3.b[1] - d1.a[1]) < 1e-9 &&
+      Math.hypot(d3.center[0] - d1.center[0], d3.center[1] - d1.center[1]) < 1e-9;
+    const normalSame =
+      Math.abs(d3.normal[0] - d1.normal[0]) < 1e-9 && Math.abs(d3.normal[1] - d1.normal[1]) < 1e-9;
+    return { same, posSame, normalSame };
+  });
+  return r.same && r.posSame && r.normalSame ? true : r;
+});
+
+await test('doorway collider: the opening is passable, the wall beside it is not', async () => {
+  const r = await ev(async () => {
+    const F = await import('./src/facade.js');
+    DEBUG.clearSolids();
+    const ring = [[0, 0], [30, 0], [30, 10], [0, 10], [0, 0]];
+    const b = { id: 7, height: 12, area: 300, rings: [ring] };
+    const d = F.planDoor(b);
+    __dev.solids.addPrism(ring, 12, { enterable: true, door: d });
+    // Door centre: the gap must not push the player at all.
+    const cx = (d.a[0] + d.b[0]) / 2;
+    const cz = (d.a[1] + d.b[1]) / 2;
+    const atDoor = { x: cx, z: cz };
+    __dev.solids.resolve(atDoor, 0.35);
+    const doorClear = Math.hypot(atDoor.x - cx, atDoor.z - cz) < 1e-9;
+    // Mid-wall, well away from the door: a point 0.2 m outside must end up
+    // pushed out to the collision radius.
+    const wx = 25; // along the south wall (y = 0 edge), far from the door
+    const wallPt = { x: wx, z: -0.2 };
+    __dev.solids.resolve(wallPt, 0.35);
+    const wallStopped = Math.abs(wallPt.z) >= 0.349;
+    DEBUG.clearSolids();
+    return { doorClear, wallStopped };
+  });
+  return r.doorClear && r.wallStopped ? true : r;
+});
+
+await test('enterable building: the lobby is standable and escape() leaves it alone', async () => {
+  const r = await ev(async () => {
+    const F = await import('./src/facade.js');
+    DEBUG.clearSolids();
+    const ring = [[0, 0], [30, 0], [30, 10], [0, 10], [0, 0]];
+    const b = { id: 8, height: 12, area: 300, rings: [ring] };
+    const d = F.planDoor(b);
+    __dev.solids.addPrism(ring, 12, { enterable: true, door: d });
+    // Deep inside: two-sided resolution must not eject the player.
+    const inside = { x: 15, z: 5 };
+    __dev.solids.resolve(inside, 0.35);
+    const staysInside = Math.hypot(inside.x - 15, inside.z - 5) < 1e-9;
+    // escape() is for sealed volumes; a lobby is a room, not a trap.
+    const escaped = __dev.solids.escape(inside, 0.35);
+    const untouched = !escaped && inside.x === 15 && inside.z === 5;
+    DEBUG.clearSolids();
+    return { staysInside, untouched };
+  });
+  return r.staysInside && r.untouched ? true : r;
+});
+
+await test('building geometry: facade detail, vertex colours, consistent winding', async () => {
+  const r = await ev(async () => {
+    const { buildBuildingGeometry } = await import('./src/facade.js');
+    const res = await fetch('assets/blocks/midtown.json');
+    const asset = await res.json();
+    const b = asset.buildings.find((x) => x.rings[0].length >= 5) || asset.buildings[0];
+    const g = buildBuildingGeometry(b);
+    if (!g) return { built: false };
+    const p = g.getAttribute('position').array;
+    const n = g.getAttribute('normal').array;
+    const c = g.getAttribute('color');
+    let finite = c !== undefined;
+    if (finite) for (let i = 0; i < c.array.length; i++) if (!Number.isFinite(c.array[i])) { finite = false; break; }
+    // Every triangle's geometric normal must agree with its stored normal:
+    // the culling contract that keeps facades from vanishing from inside.
+    let windingOk = true;
+    for (let i = 0; i < p.length && windingOk; i += 9) {
+      const e1x = p[i + 3] - p[i], e1y = p[i + 4] - p[i + 1], e1z = p[i + 5] - p[i + 2];
+      const e2x = p[i + 6] - p[i], e2y = p[i + 7] - p[i + 1], e2z = p[i + 8] - p[i + 2];
+      const dot = (e1y * e2z - e1z * e2y) * n[i] + (e1z * e2x - e1x * e2z) * n[i + 1] + (e1x * e2y - e1y * e2x) * n[i + 2];
+      if (dot <= 0) windingOk = false;
+    }
+    const tris = p.length / 9;
+    g.dispose();
+    return { built: true, finite, windingOk, tris };
+  });
+  // A plain prism of a 5-vertex ring is ~12 triangles; the facade version
+  // carries windows, storefront, plinth, cornice, parapet and (for enterable
+  // buildings) a lobby — hundreds is the floor, not the target.
+  return r.built && r.finite && r.windingOk && r.tris > 100 ? true : r;
+});
+
 await test('world frame: north is -Z and a degree of latitude is ~111 km', async () => {
   const r = await ev(async () => {
     const m = await import('./src/geo.js');
@@ -556,6 +708,85 @@ await test('clearCity removes every chunk mesh and collider', async () => {
   return r.afterChunks === 0 && r.meshes === 0 && r.solids === 0 && r.loaded === false
     ? true
     : r;
+});
+
+await test('walk-in: the player crosses a planned doorway into the lobby', async () => {
+  // The end-to-end contract of the door feature: geometry and collider are
+  // built from one plan (src/facade.js planDoor), so walking at a planned
+  // doorway must actually get you inside. Stepped manually at 60 Hz — the
+  // same update-then-resolve order the render loop uses — because headless
+  // rAF runs at a few fps and the dt clamp would starve the walk.
+  const r = await ev(async (url) => {
+    const F = await import('./src/facade.js');
+    const R = 0.35;
+    const pip = (x, z, ring) => {
+      let inside = false;
+      for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        const xi = ring[i][0], zi = ring[i][1], xj = ring[j][0], zj = ring[j][1];
+        if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) inside = !inside;
+      }
+      return inside;
+    };
+    const yawTo = (dx, dz) => Math.atan2(-dx, -dz);
+    await DEBUG.loadCity(url);
+    __dev.stream.flush();
+    // The Empire State Building lives in the tileset; fetch the tiles near
+    // the origin directly (stream.resident() only exposes summaries).
+    const idx = await (await fetch('assets/blocks/midtown-tiles/index.json')).json();
+    let esb = null;
+    const all = [];
+    for (const t of idx.tiles) {
+      const b = t.bounds;
+      const cx = Math.max(b.minX, Math.min(0, b.maxX));
+      const cz = Math.max(b.minZ, Math.min(0, b.maxZ));
+      if (Math.hypot(cx, cz) > 400) continue;
+      const tile = await (await fetch('assets/blocks/midtown-tiles/' + t.url)).json();
+      for (const bb of tile.buildings) {
+        all.push(bb);
+        if (bb.id === 34633854) esb = bb;
+      }
+    }
+    if (!esb) { DEBUG.clearCity(); return { esb: false }; }
+    const d = F.planDoor(esb);
+    // Stand 7 m out along the door normal, nudged to the first angle clear of
+    // every other footprint (the tileset is denser than midtown.json).
+    const clearOf = (x, z) => {
+      for (const o of all) {
+        if (o === esb) continue;
+        for (const ring of o.rings) if (pip(x, z, ring)) return false;
+      }
+      return true;
+    };
+    let stand = null;
+    for (const r0 of [7, 9, 11]) {
+      for (let a = -40; a <= 40; a += 10) {
+        const rad = (a * Math.PI) / 180;
+        const x = d.center[0] + d.normal[0] * r0 - d.normal[1] * Math.sin(rad) * r0 * 0.5;
+        const z = d.center[1] + d.normal[1] * r0 + d.normal[0] * Math.sin(rad) * r0 * 0.5;
+        if (clearOf(x, z)) { stand = { x, z }; break; }
+      }
+      if (stand) break;
+    }
+    if (!stand) { DEBUG.clearCity(); return { stand: false }; }
+    __dev.player.teleport(stand.x, stand.z);
+    __dev.player.setLook(yawTo(d.center[0] - stand.x, d.center[1] - stand.z), 0);
+    __dev.player.press('KeyW', true);
+    for (let i = 0; i < 240; i++) {
+      __dev.player.update(1 / 60);
+      __dev.solids.resolve(__dev.player.position, R);
+    }
+    __dev.player.press('KeyW', false);
+    const p = __dev.player.position;
+    const out = {
+      esb: true,
+      insideEsb: pip(p.x, p.z, esb.rings[0]),
+      distToDoor: Math.hypot(p.x - d.center[0], p.z - d.center[1]),
+    };
+    DEBUG.clearCity();
+    __dev.player.teleport(0, 0);
+    return out;
+  }, TILESET);
+  return r.esb && r.insideEsb && r.distToDoor < 2.5 ? true : r;
 });
 
 await test('hysteresis: a chunk survives past the load radius', async () => {

@@ -5,6 +5,12 @@ draw call, no lights, no textures — fog does all the work of making the
 horizon disappear. Built to be a blank canvas: add details later without
 touching the movement or debug plumbing.
 
+The blank canvas got filled in: real OSM footprints (step 2), a cascaded sun
+(step 3), chunk streaming (step 4), and — the current step — detailed facades
+with **doors you can walk through** (step 5). The sections below are kept in
+build order, so each step's measurements stay readable against the step that
+produced them.
+
 ## Run
 
 ```sh
@@ -188,11 +194,17 @@ A small center crosshair is always on (hidden together with the panel via
 ## Tests
 
 `npm test` runs the headless regression suite (`scripts/test.js`) against real
-Chrome: 69 assertions covering movement math (walk/run/diagonal speeds, axis
+Chrome: 76 assertions covering movement math (walk/run/diagonal speeds, axis
 directions, yaw-only movement, braking), camera (look signs, pitch clamp,
 sensitivity hotkeys + clamps, FOV kick), collision (head-on stop, wall slide,
 non-penetration invariant, inside-box escape, corridor gap, empty-world
-baseline), lighting/shadows (sun casts, ground + boxes receive/cast, shadow
+baseline), doors and interiors (`planDoor` edge choice, dimension clamps and
+refusals, determinism and winding-safety; doorway collider passable-at-the-
+opening and solid-at-the-wall; enterable lobbies standable and exempt from
+`escape()`; facade geometry with vertex colors and winding-consistent
+normals; and the end-to-end **walk-in** — a simulated 4-second walk from the
+street through the Empire State Building's planned doorway ending up inside the
+footprint), lighting/shadows (sun casts, ground + boxes receive/cast, shadow
 toggle, map-size clamp, sun direction, `light` console group, draw-call budget
 with the shadow pass), chunk streaming (grid consistency, one-chunk-per-
 building, resident fraction, spike/stream geometry equality, collider residency
@@ -229,7 +241,8 @@ approach slides along the face plane, clear restores free movement.
 
 Next city steps, in order: ~~instancing pipeline~~ → **real-block spike** (done,
 below) → ~~shadow strategy for a city~~ → **chunk streaming** (done, step 4
-below) → sourced-asset dressing.
+below) → **detailed facades + walk-in doors** (done, step 5 below) → interior
+verticality (floors, stairs) and sourced-asset dressing.
 
 ## City groundwork, step 2: the real-block spike
 
@@ -247,7 +260,9 @@ npm start                                                      # then:
 Fetches Midtown Manhattan from OpenStreetMap (145 buildings, 5 courtyards,
 tallest 443.2 m — the Empire State Building, which is also the frame origin, so
 the data can be checked by eye against reality). Extrudes the footprints,
-collides them, and renders the whole block in **1 draw call / 3,052 triangles**.
+collides them, and renders the whole block in **1 draw call / 3,052 triangles**
+(the step-2 detail level; step 5's facades raise the same block to 136 K
+triangles at the same draw-call count).
 
 ### The world frame (`src/geo.js`)
 
@@ -478,6 +493,116 @@ colliders tracking the resident set exactly (864 → 305, then 0 on clear).
   binary/Draco path yet. 2.0 MB of JSON for 2.5 km is fine; 100 km² would not
   be.
 
+## Step 5: detailed facades and doors you can walk through
+
+The goal this step serves: *"a detailed city and being able to enter indoor
+buildings."* Two deliverables, both in one new file — `src/facade.js` — because
+they are two faces of the same problem: a building is only "enterable" if the
+wall it is entered through was built by the same code that decided where the
+door goes.
+
+```bash
+#   http://localhost:8080/?city=1     # spawn is inside the Empire State lobby
+```
+
+### Detail from footprints alone
+
+Step 2's extrusion turned every footprint into a plain prism: flat walls, a
+roof, no openings. That was the right shape for measuring cost; it is not a
+city. `buildBuildingGeometry()` now derives a full facade from the footprint
+plus a per-building hash — **no asset-format change, one extra byte of data per
+building**:
+
+- **Bay grid** (~3.6 m bays) with a **storefront** of ground-floor glass (some
+  bays left as piers), a **window grid** above it (3.3 m first sill, 3.05 m
+  floor-to-floor, per-window brightness jitter, ~1-in-9 windows catching the
+  sky), a darker **plinth** at the street, a lighter **cornice** under the roof
+  line (buildings over 6.5 m), and a **parapet** upstand on every ring —
+  courtyards included.
+- **Roofs** get occasional **bulkhead boxes** on tall buildings, for skyline
+  interest at fog distance.
+- **Lobbies** (enterable buildings) get a floor slab, a ceiling at 3.02 m, an
+  interior wall liner, a door frame lining the reveal, and — in footprints over
+  50 m² — a few furniture boxes deep inside, as an indoor scale reference.
+- Every random choice (facade hue, jitter, furniture) comes from an FNV-1a hash
+  of the building's OSM id feeding a mulberry32 PRNG. The same building gets
+  the same facade across reloads, evict/rebuild cycles and machines — a facade
+  that re-rolled on every rebuild would shimmer across the city.
+
+Detail rides **vertex colors** on the existing single-material pipeline: glass
+darker than stone, base darker than crown, no texture atlas, still one draw
+call per chunk. Both emitters (`quad`, `surface`) are **winding-agnostic** —
+each triangle's order is checked against its intended normal and reversed on
+mismatch — after this step's first render showed a city that drew 643 K
+triangles and displayed nothing: a handful of inverted quads, backface-culled,
+is an entire invisible city, and auditing a dozen call sites by hand is how
+that bug survives a week.
+
+### One plan, two consumers
+
+`planDoor(b)` picks the building's **longest exterior edge** — the most
+street-facing face a footprint offers without any street data — and centres a
+1.9 × 2.6 m opening in it. It returns one plan object; two things read it:
+
+- the **geometry** (`buildBuildingGeometry`) cuts the doorway: wall bands split
+  around it, storefront and window quads skip it, a frame lines the reveal;
+- the **collider** (`src/solids.js` `addPrism`, `enterable: true`) splits that
+  same edge into two stubs ending at the jambs, so the opening is passable.
+
+Geometry and collision cannot disagree about where the door is, because they
+are reading the same rectangle. 142 of the 145 midtown buildings get a door
+(4,434 of 4,523 tileset buildings); the holdouts are sheds under 24 m², which
+`planDoor` refuses by area, along with anything under 4 m tall or with edges
+too short for a door plus jambs.
+
+Enterable colliders also change resolution semantics: prisms resolve
+**two-sided** (the wall repels from whichever face you approach — a doorway
+implies exactly this), their **courtyard holes become real walls** (a
+courtyard is standable open air, walled by the inner facade), and `escape()`
+**skips** them — a lobby is a room, not a spawn trap. Sealed buildings keep
+the old inside-escape behaviour untouched (pinned by the existing tests).
+
+### What it measured
+
+| | spike, step 2 | spike, step 5 | streamed tileset, step 5 |
+| --- | --- | --- | --- |
+| buildings | 145 | 145 | 864 resident / 4,523 total |
+| triangles | 3,052 | **136,237** (44.6×) | 656,298 (40×) |
+| draw calls (city only) | 1 | 1 | 51 |
+| buildings with a door | — | 142 / 145 | 4,434 / 4,523 |
+| total chunk build | 15 ms | ~94 ms | 324 ms / 51 chunks |
+| doors walkable headlessly | — | ✓ | ✓ (ESB, from the street) |
+
+The 44× triangle increase is the point of the step, and it stays inside the
+project's budgets: one draw call per chunk, the 6 ms/frame build budget still
+spreads the work across frames, and the headless suite (SwiftShader) stays
+green. The streamed city's 656 K triangles are the same geometry the spike
+builds — `src/massing.js` still owns the shared build and material, so the
+step-4 equality guarantee ("a streamed building is bit-identical to a spiked
+one") holds at the new detail level, and the suite pins it.
+
+The acceptance test is a walk, not a screenshot: the suite teleports to a
+clear spot 7 m from the Empire State Building's planned doorway, faces it,
+holds W for 4 simulated seconds (stepped at 60 Hz through the same
+`update → resolve` order the render loop uses — headless rAF runs at a few fps
+and the dt clamp would starve the walk), and asserts the player ends up
+**inside** the ESB footprint. A sealed building, walked at the same way, ends
+up exactly one collision radius short of its wall.
+
+### Known limitations
+
+- **Interiors are single-storey lobbies.** Floors, stairs and upper levels are
+  the obvious next step; the lobby ceiling is a placeholder for them.
+- **Doors are not street-aware.** The longest edge is a proxy for "the face the
+  street is on"; OSM has no door data here, and side-street doors would need
+  building height against adjacent lot lines.
+- **The lobby liner is flat.** No wainscot, no lighting fixtures — the room is
+  lit by hemisphere fill only, which is why the ceiling carries a brightness
+  boost.
+- **Window "reflections" are fake.** A brighter jitter on ~1-in-9 windows
+  reads as sky catch at distance; there is no reflection probe.
+- **Courtyards are open air** with walled edges, not dressed space.
+
 ## In-page panel (bottom right)
 
 - **shot** — renders a fresh frame, saves `shots/screenshot-<ts>.png` plus
@@ -551,7 +676,8 @@ src/lighting.js     sun + hemisphere, fitted/snapped/throttled shadow camera
 src/solids.js       static AABB colliders + circle resolution (city step 1)
 src/geo.js          world frame: lat/lon -> metres, ring cleanup (city step 2)
 src/block.js        spike block loader: whole asset, one merged mesh
-src/massing.js      footprint extrusion + shared material (both loaders)
+src/massing.js      shared chunk build + material (both loaders)
+src/facade.js       facade detail, door planning, enterable buildings (step 5)
 src/chunks.js       chunk grid + the membership rule the fetcher shares
 src/stream.js       chunk streaming: residency, hysteresis, tile fetch, eviction
 src/sunlight.js     cascaded sun shadow rig (city step 3)

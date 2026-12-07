@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { buildChunkMesh, createMassingMaterial } from './massing.js';
+import { planDoor } from './facade.js';
 
 /**
  * City block loader: the asset contract between scripts/fetch-block.js and the
@@ -64,13 +65,18 @@ export function createBlock({ scene, solids }) {
 
       api.clear();
 
-      // Collision first: a building that fails to extrude should still be
+      // Collision first: a building that fails to build should still be
       // walkable-against, or the collider count silently disagrees with the
-      // building count and nothing says so.
+      // building count and nothing says so. Enterable buildings (those with
+      // a planned door) get the same two-sided, gap-in-the-wall treatment as
+      // the streamed city — one loader must not behave differently from the
+      // other, or the spike stops being a valid baseline.
       let skippedCollision = 0;
       for (const b of asset.buildings) {
         if (solids && solids.addPrism) {
-          if (!solids.addPrism(b.rings, b.height)) skippedCollision++;
+          const door = planDoor(b);
+          const opts = door ? { enterable: true, door } : {};
+          if (!solids.addPrism(b.rings, b.height, opts)) skippedCollision++;
         }
       }
 
