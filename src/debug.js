@@ -9,7 +9,7 @@ const round = (v, p = 2) => Number(v.toFixed(p));
  * Debug overlay (F3) plus the window.DEBUG API used for headless
  * screenshots and scripted actions (see scripts/shot.js).
  */
-export function createDebug({ renderer, player, world, solids, lighting, block, stream }) {
+export function createDebug({ renderer, player, world, solids, supports, lighting, block, stream }) {
   const hud = document.getElementById('hud');
   const hudText = document.getElementById('hud-text');
   const spark = document.getElementById('hud-spark');
@@ -39,6 +39,8 @@ export function createDebug({ renderer, player, world, solids, lighting, block, 
           y: round(player.position.y),
           z: round(player.position.z),
         },
+        ground: round(player.groundY),
+        supports: supports ? supports.count : 0,
         speed: round(player.speed, 2),
         running: player.running,
         yawDeg: round(r2d(player.yaw), 1),
@@ -72,8 +74,8 @@ export function createDebug({ renderer, player, world, solids, lighting, block, 
       };
     },
 
-    teleport(x, z, yawDeg = null) {
-      player.teleport(x, z);
+    teleport(x, z, yawDeg = null, groundY = null) {
+      player.teleport(x, z, groundY != null ? groundY : 0);
       if (yawDeg !== null) player.setLook(d2r(yawDeg), 0);
     },
 

@@ -22,22 +22,25 @@ import * as THREE from 'three';
  * ENTERABLE BUILDINGS
  * A building with a planned doorway (src/facade.js planDoor) is added with
  * `enterable: true` and a `door` plan: its outer edge under the door splits
- * into two stubs so the opening is passable, its courtyard holes become real
- * walls, and resolution turns two-sided — the player may stand inside the
- * lobby, and the wall repels from whichever face they approach. `escape()`
- * skips enterable colliders, so a spawn that lands in a lobby stays there
- * instead of being teleported onto the street.
+ * into two stubs plus a header segment above the opening, its courtyard holes
+ * become real walls, and resolution turns two-sided — the player may stand
+ * inside the lobby, and the wall repels from whichever face they approach.
+ * `escape()` skips enterable colliders, so a spawn that lands in a lobby stays
+ * there instead of being teleported onto the street.
  *
  * The footprint's bounding box is still computed and stored, and it runs first
  * as a broad phase: 145 buildings cost one box test each, and only the handful
  * the player is actually touching pay for edge iteration.
  *
- * VERTICALITY IS REPRESENTED BUT NOT YET USED
- * Every collider carries yMin/yMax, and `resolve` accepts an optional player
- * Y span. Today the controller has no gravity, so the span defaults to
- * "everything", which reproduces the old behaviour exactly. When floors,
- * stairs and jumping land, the controller passes its real span and upper
- * storeys simply stop colliding — no second collider system, no rewrite.
+ * VERTICALITY (step 6)
+ * Every collider carries yMin/yMax, prism edges carry their own Y ranges
+ * (segY), and `resolve` accepts the player's Y span. The span now comes from
+ * the controller every frame (player.ySpan()): stair railings on the third
+ * floor stop a player standing on the third floor and are invisible to a
+ * player on the street; the doorway header stops an upper floor and lets the
+ * street-level entrance pass under it. Omitting the span reproduces the old
+ * "everything collides" behaviour exactly, which is what the synthetic test
+ * boxes still rely on.
  */
 export function createSolids(scene) {
   const colliders = [];
@@ -65,27 +68,39 @@ export function createSolids(scene) {
     /**
      * Add a static box: centre (cx, cz), footprint w × d, visual height h.
      * Returns the collider record.
+     *
+     * opts.y0 / opts.y1 override the collider's Y range (default 0..h), so a
+     * railing on the third floor can exist without touching a player on the
+     * street: `resolve` skips colliders whose [yMin, yMax] miss the player's
+     * span. opts.invisible skips the debug mesh — the stair railings are
+     * drawn by the building geometry (src/facade.js) and only need the
+     * collider. opts.tag labels the collider for clearBlock().
      */
-    addBox(cx, cz, w, d, h = 3) {
+    addBox(cx, cz, w, d, h = 3, opts = {}) {
+      const yMin = opts.y0 != null ? opts.y0 : 0;
+      const yMax = opts.y1 != null ? opts.y1 : h;
       const collider = {
         kind: 'box',
+        tag: opts.tag,
         minX: cx - w / 2,
         maxX: cx + w / 2,
         minZ: cz - d / 2,
         maxZ: cz + d / 2,
-        yMin: 0,
-        yMax: h,
+        yMin,
+        yMax,
       };
       colliders.push(collider);
-      const geo = new THREE.BoxGeometry(w, h, d);
-      const mesh = new THREE.Mesh(geo, material);
-      mesh.position.set(cx, h / 2, cz);
-      mesh.castShadow = true;
-      mesh.receiveShadow = false;
-      mesh.updateMatrix();
-      mesh.matrixAutoUpdate = false;
-      scene.add(mesh);
-      meshes.push(mesh);
+      if (!opts.invisible) {
+        const geo = new THREE.BoxGeometry(w, yMax - yMin, d);
+        const mesh = new THREE.Mesh(geo, material);
+        mesh.position.set(cx, (yMin + yMax) / 2, cz);
+        mesh.castShadow = true;
+        mesh.receiveShadow = false;
+        mesh.updateMatrix();
+        mesh.matrixAutoUpdate = false;
+        scene.add(mesh);
+        meshes.push(mesh);
+      }
       return collider;
     },
 
@@ -133,12 +148,19 @@ export function createSolids(scene) {
       // object, so the hot loop stays predictable for the GC. Assembled as a
       // plain array first because a door splits one outer edge into two
       // stubs and enterable buildings append courtyard walls, so the final
-      // length is not known up front.
+      // length is not known up front. segYs carries the same segments' Y
+      // ranges, stride 2 (yMin, yMax), so `resolve` can skip the ones the
+      // player's vertical span cannot reach — a doorway header, for instance,
+      // stops an upper floor but never the player walking in on the street.
       const segs = [];
+      const segYs = [];
+      const yLo = opts.yMin != null ? opts.yMin : 0;
+      const yHi = opts.yMax != null ? opts.yMax : height;
       let minX = Infinity;
       let maxX = -Infinity;
       let minZ = Infinity;
       let maxZ = -Infinity;
+      let splitDoor = false;
 
       for (let i = 0; i < outer.length - 1; i++) {
         const [ax, az] = outer[i];
@@ -152,10 +174,23 @@ export function createSolids(scene) {
           // The opening between them is passable; the wall either side of
           // it still stops the player.
           segs.push(ax, az, door.a[0], door.a[1]);
+          segYs.push(yLo, yHi);
           segs.push(door.b[0], door.b[1], bx, bz);
+          segYs.push(yLo, yHi);
+          splitDoor = true;
         } else {
           segs.push(ax, az, bx, bz);
+          segYs.push(yLo, yHi);
         }
+      }
+
+      if (splitDoor) {
+        // The header: the wall above the opening. It spans door.height..yHi,
+        // so a street-level player (span below the head) passes under it and
+        // an upper-floor player is stopped by it — the same rectangle the
+        // facade draws above the door, one plan, two consumers.
+        segs.push(door.a[0], door.a[1], door.b[0], door.b[1]);
+        segYs.push(door.height, yHi);
       }
 
       if (enterable) {
@@ -169,6 +204,7 @@ export function createSolids(scene) {
           if (!hole || hole.length < 3) continue;
           for (let i = 0; i < hole.length - 1; i++) {
             segs.push(hole[i][0], hole[i][1], hole[i + 1][0], hole[i + 1][1]);
+            segYs.push(yLo, yHi);
           }
         }
       }
@@ -180,9 +216,10 @@ export function createSolids(scene) {
         maxX,
         minZ,
         maxZ,
-        yMin: opts.yMin != null ? opts.yMin : 0,
-        yMax: opts.yMax != null ? opts.yMax : height,
+        yMin: yLo,
+        yMax: yHi,
         edges: Float64Array.from(segs),
+        segY: Float64Array.from(segYs),
         // Cached XY of the centroid: only consulted on the rare "player is
         // inside the polygon" branch, never in the common case.
         cx: (minX + maxX) * 0.5,
@@ -225,8 +262,10 @@ export function createSolids(scene) {
      * @param {{x: number, z: number}} pos  mutated in place
      * @param {number} radius  player radius in metres
      * @param {{yMin?: number, yMax?: number}} [ySpan]  the player's vertical
-     *   extent. Colliders whose [yMin, yMax] do not overlap it are skipped.
-     *   Omitted today (no gravity); this is the hook verticality will use.
+     *   extent. Colliders whose [yMin, yMax] do not overlap it are skipped —
+     *   the controller passes its real span every frame (player.ySpan()), so
+     *   stair railings and doorway headers only stop the floors they belong
+     *   to. Omitting it collides with everything, as before.
      */
     resolve(pos, radius, ySpan) {
       if (!colliders.length) return;
@@ -249,8 +288,8 @@ export function createSolids(scene) {
             continue;
           }
 
-          if (c.kind === 'box') resolveBox(pos, radius, c);
-          else resolvePrism(pos, radius, c);
+          if (c.kind === 'box') resolveBox(pos, radius, c, ySpan);
+          else resolvePrism(pos, radius, c, ySpan);
         }
       }
     },
@@ -343,7 +382,11 @@ export function createSolids(scene) {
   };
 
   /** Circle vs axis-aligned box, with inside-escape along least penetration. */
-  function resolveBox(pos, radius, c) {
+  function resolveBox(pos, radius, c, ySpan) {
+    // Y filter, same rule as the prism edges: a box whose [yMin, yMax] misses
+    // the player's span is not there for them. Without it, a railing on the
+    // third floor would be a wall to the player on the street below it.
+    if (ySpan && (c.yMax <= ySpan.yMin || c.yMin >= ySpan.yMax)) return;
     const qx = Math.min(Math.max(pos.x, c.minX), c.maxX);
     const qz = Math.min(Math.max(pos.z, c.minZ), c.maxZ);
     const dx = pos.x - qx;
@@ -386,14 +429,26 @@ export function createSolids(scene) {
    * the wall is solid from both faces, the opening is not a wall at all —
    * and it needs no inside/outside question at all, because the lobby is a
    * place the player is allowed to be.
+   *
+   * With a player span, segments whose Y range misses it are skipped before
+   * the closest-point search: the doorway header (door.height..top) is wall
+   * for an upper floor and nothing at all for the player walking in on the
+   * street, from the same edge list.
    */
-  function resolvePrism(pos, radius, c) {
+  function resolvePrism(pos, radius, c, ySpan) {
     const edges = c.edges;
+    const segY = c.segY;
+    const lo = ySpan ? ySpan.yMin : -Infinity;
+    const hi = ySpan ? ySpan.yMax : Infinity;
     let bestD2 = Infinity;
     let bestX = 0;
     let bestZ = 0;
 
     for (let i = 0; i < edges.length; i += 4) {
+      if (segY) {
+        const k = i / 4;
+        if (segY[2 * k + 1] <= lo || segY[2 * k] >= hi) continue;
+      }
       const ax = edges[i];
       const az = edges[i + 1];
       const bx = edges[i + 2];

@@ -4,6 +4,7 @@ import { createLighting } from './lighting.js';
 import { Player, PLAYER_DEFAULTS, PLAYER_RADIUS } from './player.js';
 import { createDebug } from './debug.js';
 import { createSolids } from './solids.js';
+import { createSupports } from './supports.js';
 import { createBlock } from './block.js';
 import { createCityStream } from './stream.js';
 import { createUI } from './ui.js';
@@ -36,12 +37,16 @@ camera.rotation.order = 'YXZ';
 const world = createWorld(scene);
 const lighting = createLighting({ scene, renderer });
 const solids = createSolids(scene);
-const block = createBlock({ scene, solids });
+// Step 6: walkable surfaces (slabs, lobby, treads) — the counterpart to the
+// solids' walls. Loaders register per building; the loop queries once per
+// frame and the player rides the answer.
+const supports = createSupports();
+const block = createBlock({ scene, solids, supports });
 // The two loaders share one massing material so the shader is compiled once for
 // the whole city, whether it arrives as a spike or as streamed chunks.
-const stream = createCityStream({ scene, solids });
+const stream = createCityStream({ scene, solids, supports });
 const player = new Player(camera, canvas);
-const debug = createDebug({ renderer, player, world, solids, lighting, block, stream });
+const debug = createDebug({ renderer, player, world, solids, supports, lighting, block, stream });
 const ui = createUI({ renderer, scene, camera, debugApi: debug.api });
 const devconsole = createDevConsole({ player, world, solids, lighting, debugApi: debug.api, uiApi: ui });
 const menu = createMenu({ player, world, solids, renderer, scene, camera, debugApi: debug.api, uiApi: ui, consoleApi: devconsole });
@@ -174,6 +179,12 @@ function escapeSpawnIfNeeded() {
   if (solids.escape(player.position, PLAYER_RADIUS)) {
     console.log('[city] spawn was inside a sealed footprint; moved to the nearest street');
   }
+  // Whatever the escape decided, put the feet on the surface that is actually
+  // there: the lobby slab (0.06 m) inside an enterable footprint, the street
+  // (0) outside it. The query's reach (+1.2 m) keeps it honest about floors
+  // it cannot stand on yet.
+  const g = supports.query(player.position.x, player.position.z, player.groundY + 1.2, 1.2);
+  player.setGround(g);
 }
 
 function d2r(d) {
@@ -192,8 +203,8 @@ renderer.setAnimationLoop(() => {
   const dt = Math.min((now - last) / 1000, 0.05); // clamp so tab-switches don't teleport you
   last = now;
 
-  player.update(dt);
-  solids.resolve(player.position, PLAYER_RADIUS);
+  player.update(dt, supports);
+  solids.resolve(player.position, PLAYER_RADIUS, player.ySpan());
   world.follow(player.position);
   stream.update(player.position);
   lighting.update(player.position, solids.count);
@@ -208,6 +219,6 @@ renderer.setAnimationLoop(() => {
 });
 // Internal hook for headless debugging (scripts/shot.js --eval).
 window.__dev = {
-  renderer, scene, camera, player, world, lighting, solids,
+  renderer, scene, camera, player, world, lighting, solids, supports,
   block, stream, menu, console: devconsole,
 };

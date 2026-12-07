@@ -6,10 +6,11 @@ horizon disappear. Built to be a blank canvas: add details later without
 touching the movement or debug plumbing.
 
 The blank canvas got filled in: real OSM footprints (step 2), a cascaded sun
-(step 3), chunk streaming (step 4), and — the current step — detailed facades
-with **doors you can walk through** (step 5). The sections below are kept in
-build order, so each step's measurements stay readable against the step that
-produced them.
+(step 3), chunk streaming (step 4), detailed facades with **doors you can walk
+through** (step 5), and — the current step — **buildings you can climb**: stacked
+floors, U-turn stairs and railings, with the player's feet riding the same plan
+the geometry is drawn from (step 6). The sections below are kept in build order,
+so each step's measurements stay readable against the step that produced them.
 
 ## Run
 
@@ -194,7 +195,7 @@ A small center crosshair is always on (hidden together with the panel via
 ## Tests
 
 `npm test` runs the headless regression suite (`scripts/test.js`) against real
-Chrome: 76 assertions covering movement math (walk/run/diagonal speeds, axis
+Chrome: 83 assertions covering movement math (walk/run/diagonal speeds, axis
 directions, yaw-only movement, braking), camera (look signs, pitch clamp,
 sensitivity hotkeys + clamps, FOV kick), collision (head-on stop, wall slide,
 non-penetration invariant, inside-box escape, corridor gap, empty-world
@@ -204,7 +205,12 @@ opening and solid-at-the-wall; enterable lobbies standable and exempt from
 `escape()`; facade geometry with vertex colors and winding-consistent
 normals; and the end-to-end **walk-in** — a simulated 4-second walk from the
 street through the Empire State Building's planned doorway ending up inside the
-footprint), lighting/shadows (sun casts, ground + boxes receive/cast, shadow
+footprint), **interior verticality** (`planInterior` floor counts, stairwell
+placement and refusals, determinism; the support registry answering lobby,
+slab, tread and street heights; two simulated climbs — up the first flight to
+the landing and around the U-turn onto the first slab; the doorway header and
+the slab railings colliding only on the floors they belong to),
+lighting/shadows (sun casts, ground + boxes receive/cast, shadow
 toggle, map-size clamp, sun direction, `light` console group, draw-call budget
 with the shadow pass), chunk streaming (grid consistency, one-chunk-per-
 building, resident fraction, spike/stream geometry equality, collider residency
@@ -603,6 +609,133 @@ up exactly one collision radius short of its wall.
   reads as sky catch at distance; there is no reflection probe.
 - **Courtyards are open air** with walled edges, not dressed space.
 
+## Step 6: interiors you can climb — floors, stairs, supports
+
+Step 5 made a building enterable: one door, one lobby, a ceiling standing in
+for everything above it. That is a hole in a wall, not a building. Step 6 turns
+an enterable footprint into a stack of floors with a **U-turn stair** between
+them, railings you are stopped by, a stairwell the slabs are cut around, and a
+controller whose feet actually ride the treads.
+
+### One plan, many consumers (again)
+
+`src/interior.js` owns the interior the way `planDoor` owned the door in step
+5: a pure, deterministic planner that every other module reads instead of
+re-deriving. `planInterior(building, door)` returns the level count `K`, the
+slab heights, the cap-ceiling height, the stairwell hole, every tread as an
+axis-aligned box, every railing rect, and a ready-made **support record**. The
+facade draws treads and railings from the same arrays the support registry
+queries and the collider rig registers — geometry, collision and footing can
+never disagree about where the stair is.
+
+The stair is placed by scanning candidate positions relative to the door
+(centred first, then symmetrically outward; two families: run perpendicular to
+the wall, or run parallel to it) and taking the first fit against the footprint
+and its courtyard holes. The scan order is fixed, so the same building always
+gets the same stair on every machine — no `Math.random` anywhere in the plan.
+The stair rectangle is snapped to the **world axes**, never to the wall's own
+angle: OSM footprints run diagonally all the time, and axis alignment turns
+every tread, railing and support query into exact AABB tests for free.
+
+Buildings too short (`K = 0`), too small, or too tight for the stairwell keep
+the step-5 single-storey lobby exactly as it was; the plan is `null` and
+nothing else changes.
+
+### What the geometry does
+
+- **Slabs** stack every 3.4 m up to `MAX_FLOORS = 6` (or until the roof runs
+  out of room, whichever comes first — a 443 m tower gets six storeys and a
+  cap ceiling, not 130 floors of geometry). Each upper slab is the footprint
+  minus the stairwell hole, drawn as a walkable top and a bright underside,
+  with rim bands closing the 0.25 m cut edge at the hole and at every
+  courtyard edge. The near edge of the hole is flush with the stair's arrival
+  end, so the last tread butts up against the slab instead of hanging over a
+  gap.
+- **The stair**: two flights of ten 0.17 m risers, lanes 1.15 m wide, a landing
+  at half height, and 0.9 m railings on the open sides of every slab hole and
+  across the back of every landing. Consecutive tread boxes are exactly one
+  riser thick and the landing is inset 4 mm from the first flight's top tread,
+  so neighbouring boxes never share a coplanar face — the z-fighting discipline
+  the facades already follow.
+- **Liners per storey**: the step-5 interior liner (the thing that stops a
+  one-sided exterior wall from backface-culling away from inside) now runs from
+  each floor surface to the underside of the ceiling above, and only the ground
+  level splits around the door.
+- **Furniture keeps clear** of the stairwell plus a margin, so nothing spawns
+  in the shaft.
+
+### Collision and footing become vertical
+
+- `src/solids.js`: prism edges now carry their own Y ranges (`segY`), and a
+  planned doorway gains a **header segment** above the opening
+  (`door.height..top`). `resolve` takes the player's vertical span and skips
+  anything whose Y range misses it: the header is wall for an upper floor and
+  nothing at all for the player walking in on the street, from one edge list.
+  `addBox` gained `y0/y1`, `invisible` and `tag` options — the railings are
+  drawn by the facade and registered as invisible, Y-ranged, tagged colliders.
+- `src/supports.js` (new): the walkable-surface registry. Records ride the same
+  chunk tags as the prisms, so residency evicts them exactly like colliders.
+  `query(x, z, feetY, stepUp)` returns the highest surface the feet could
+  reach — street (0) is the floor of last resort. A 0.17 m riser is always
+  within the 0.55 m step-up, so climbing needs no stair-specific controller
+  code at all: walking into a flight raises the answer, walking off a slab
+  edge lowers it.
+- `src/player.js`: feet (`groundY`) ease toward the queried support — fast for
+  small deltas (the climb reads as one smooth ramp), slower for large ones (a
+  drop through the stairwell reads as falling). `ySpan()` hands the collision
+  rig the real feet-to-head extent; `teleport` accepts a ground height so
+  spawns and tests can stand on a slab.
+- `src/main.js`: the loop order is now `player.update(dt, supports)` →
+  `solids.resolve(pos, radius, player.ySpan())`, and the spawn snap puts the
+  feet on whatever surface is actually under them (lobby slab inside, street
+  outside).
+
+### What it measured
+
+| | spike, step 5 | spike, step 6 | streamed tileset, step 6 |
+| --- | --- | --- | --- |
+| buildings | 145 | 145 | 864 resident / 4,523 total |
+| triangles | 136,237 | **315,269** (2.3×) | 1,588,248 (2.4×) |
+| draw calls (city only) | 1 | 1 | 51 |
+| buildings with an interior | — | 138 / 145 | 845 / 864 resident |
+| colliders (prisms + railings) | 145 | 2,605 | 864 + 13,000 |
+| total chunk build | ~94 ms | 208 ms | 773 ms / 51 chunks |
+| climbed headlessly | — | ✓ (suite walks two flights) | ✓ |
+
+The triangle increase stays inside the project's budgets: still one draw call
+per chunk, the build budget still spreads the work across frames, and the
+headless suite stays green. The railing colliders are the one count that grew
+superlinearly (~13 K boxes for the resident city); the broad phase is one bbox
+test each, which the fps tests confirm is noise — a spatial index is the
+obvious later optimisation if it ever stops being.
+
+The acceptance tests are climbs, not screenshots: the suite teleports into a
+synthetic 30×10 m, 12 m building, walks up the first flight to the landing
+(feet at 1.73 m, stopped by the landing railing), crosses to the second lane,
+and completes the U-turn onto the first slab (feet at 3.4 m, stopped by the
+doorway header) — stepping at 60 Hz through the same `update → resolve` order
+the render loop uses. Two more tests pin the Y-filtered collision (header and
+railing block only their own floor) and the support registry's answers.
+
+### Known limitations
+
+- **Interiors are lit by hemisphere fill only.** Rooms read dim and flat in
+  screenshots; real interior lighting (or emissive ceiling panels) is a later
+  step. The cap ceiling and slab undersides carry brightness boosts for the
+  same reason the step-5 lobby ceiling did.
+- **Descending is sticky, not gravity.** Step off an edge and the feet glide
+  down to the next surface instead of falling. It is deterministic and
+  fall-proof, which is the right trade until jumping and real gravity land.
+- **Upper floors are empty rooms.** Furniture is lobby-only for now; dressing
+  the storeys (with sourced assets, per the project's no-AI-art rule) is next.
+- **Roofs stay unreachable.** The stair stops at the top floor's cap ceiling;
+  rooftop access would need a roof door and a parapet walk.
+- **The doorway header closes the entrance from above.** An upper-floor player
+  cannot walk out of the doorway onto thin air — by design; the stair is the
+  way down. If a balcony or fire escape ever lands, it needs its own opening.
+- **`MAX_FLOORS = 6`.** Taller buildings keep six storeys and a cap ceiling;
+  the void between cap and roof is invisible from both sides, but it is a void.
+
 ## In-page panel (bottom right)
 
 - **shot** — renders a fresh frame, saves `shots/screenshot-<ts>.png` plus
@@ -678,6 +811,8 @@ src/geo.js          world frame: lat/lon -> metres, ring cleanup (city step 2)
 src/block.js        spike block loader: whole asset, one merged mesh
 src/massing.js      shared chunk build + material (both loaders)
 src/facade.js       facade detail, door planning, enterable buildings (step 5)
+src/interior.js     interior planning: floors, U-turn stair, railings (step 6)
+src/supports.js     walkable-surface registry: what the feet stand on (step 6)
 src/chunks.js       chunk grid + the membership rule the fetcher shares
 src/stream.js       chunk streaming: residency, hysteresis, tile fetch, eviction
 src/sunlight.js     cascaded sun shadow rig (city step 3)

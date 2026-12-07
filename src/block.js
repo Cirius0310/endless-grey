@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { buildChunkMesh, createMassingMaterial } from './massing.js';
 import { planDoor } from './facade.js';
+import { planInterior, lobbySupport } from './interior.js';
 
 /**
  * City block loader: the asset contract between scripts/fetch-block.js and the
@@ -28,7 +29,7 @@ import { planDoor } from './facade.js';
 
 const SCHEMA = 1;
 
-export function createBlock({ scene, solids }) {
+export function createBlock({ scene, solids, supports }) {
   const group = new THREE.Group();
   group.name = 'city-block';
   scene.add(group);
@@ -77,6 +78,27 @@ export function createBlock({ scene, solids }) {
           const door = planDoor(b);
           const opts = door ? { enterable: true, door } : {};
           if (!solids.addPrism(b.rings, b.height, opts)) skippedCollision++;
+          // Step 6: same interiors as the streamed city — walkable surfaces
+          // and Y-ranged railing boxes, tagged 'block' so clear() removes
+          // them with the prisms above.
+          if (door && supports && supports.addBuilding) {
+            const interior = planInterior(b, door);
+            if (interior) {
+              supports.addBuilding({ tag: 'block', ...interior.support });
+              for (const r of interior.railings) {
+                solids.addBox(
+                  (r.minX + r.maxX) / 2,
+                  (r.minZ + r.maxZ) / 2,
+                  r.maxX - r.minX,
+                  r.maxZ - r.minZ,
+                  0,
+                  { y0: r.y0, y1: r.y1, invisible: true, tag: 'block' }
+                );
+              }
+            } else {
+              supports.addBuilding({ tag: 'block', ...lobbySupport(b) });
+            }
+          }
         }
       }
 
@@ -130,6 +152,7 @@ export function createBlock({ scene, solids }) {
       meshes = [];
       info = null;
       if (solids && solids.clearBlock) solids.clearBlock();
+      if (supports && supports.removeByTag) supports.removeByTag('block');
     },
   };
 

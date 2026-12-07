@@ -10,6 +10,7 @@ import {
 } from './chunks.js';
 import { buildChunkMesh, createMassingMaterial } from './massing.js';
 import { planDoor } from './facade.js';
+import { planInterior, lobbySupport } from './interior.js';
 
 /**
  * Chunk streaming: the city as a set of independently resident tiles.
@@ -72,7 +73,7 @@ const STATE = {
   ERROR: 'error', // fetch or build failed; not retried automatically
 };
 
-export function createCityStream({ scene, solids, material } = {}) {
+export function createCityStream({ scene, solids, supports, material } = {}) {
   const group = new THREE.Group();
   group.name = 'city-stream';
   scene.add(group);
@@ -157,17 +158,42 @@ export function createCityStream({ scene, solids, material } = {}) {
       // (src/facade.js planDoor is pure, so both halves agree): the collider
       // gets a gap where the wall gets a doorway, and enterable buildings
       // resolve two-sided so the player can stand inside.
+      const tag = TAG_PREFIX + c.key;
       const door = planDoor(b);
-      if (solids.addPrism(b.rings, b.height, door ? { tag: TAG_PREFIX + c.key, enterable: true, door } : { tag: TAG_PREFIX + c.key })) {
+      if (solids.addPrism(b.rings, b.height, door ? { tag, enterable: true, door } : { tag })) {
         n++;
+      }
+      // Step 6: enterable buildings also register their walkable surfaces
+      // (slabs, lobby, treads) and the stair railings as Y-ranged invisible
+      // boxes — same tag, same lifetime as the prism above.
+      if (door && supports && supports.addBuilding) {
+        const interior = planInterior(b, door);
+        if (interior) {
+          supports.addBuilding({ tag, ...interior.support });
+          for (const r of interior.railings) {
+            solids.addBox(
+              (r.minX + r.maxX) / 2,
+              (r.minZ + r.maxZ) / 2,
+              r.maxX - r.minX,
+              r.maxZ - r.minZ,
+              0,
+              { y0: r.y0, y1: r.y1, invisible: true, tag }
+            );
+          }
+        } else {
+          supports.addBuilding({ tag, ...lobbySupport(b) });
+        }
       }
     }
     c.colliders = n;
   }
 
   function removeColliders(c) {
-    if (!c.colliders) return;
+    // No early-out on c.colliders: railing boxes and support records ride the
+    // same tag, and the removals are cheap no-ops when there is nothing to
+    // remove. An eviction must leave the residency set perfectly clean.
     if (solids && solids.clearBlock) solids.clearBlock(TAG_PREFIX + c.key);
+    if (supports && supports.removeByTag) supports.removeByTag(TAG_PREFIX + c.key);
     c.colliders = 0;
   }
 

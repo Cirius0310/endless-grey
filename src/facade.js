@@ -1,5 +1,14 @@
 import * as THREE from 'three';
 import { signedArea } from './geo.js';
+import {
+  FLOOR_H,
+  SLAB_T,
+  TREADS,
+  FLOOR_Y,
+  CEIL_Y,
+  planInterior,
+  stairPoint,
+} from './interior.js';
 
 /**
  * Facades and entrances: turning footprint data into buildings you can walk
@@ -49,6 +58,12 @@ import { signedArea } from './geo.js';
  *   roof         the footprint triangulated at height H (courtyards open)
  *   floor/ceiling  enterable buildings only: a lobby slab and a ceiling at
  *                3.02 m, so walking in shows a room, not a void
+ *   floors       enterable buildings only (step 6): upper slabs stacking
+ *                every 3.4 m, minus the stairwell hole, with rim bands at
+ *                every cut edge and a cap ceiling sealing the top floor
+ *   stair        the U-turn flight pair per floor pair — treads, landing,
+ *                railings — drawn from the same plan arrays the support
+ *                registry and the collider rig read (src/interior.js)
  *   door frame   jambs and a soffit lining the reveal
  *   bulkhead     a rooftop box on some tall buildings (skyline interest)
  *   furniture    a few boxes in large lobbies (indoor scale reference)
@@ -96,9 +111,12 @@ const PARAPET_H = 0.55;
 const DETAIL_OFF = 0.05;
 const CORNICE_OFF = 0.07;
 
-const FLOOR_Y = 0.06; // lobby slab, just above the street plane
-const CEIL_Y = 3.02; // lobby ceiling height
 const REVEAL = 0.34; // door frame depth into the wall
+
+// Step 6 moved the interior constants (FLOOR_Y, CEIL_Y, FLOOR_H, SLAB_T,
+// TREADS, …) and the interior planner (planInterior) into src/interior.js,
+// imported above: one plan, many consumers — the geometry below, the collider
+// rig and the support registry all read the same arrays.
 
 // --- deterministic randomness ------------------------------------------------
 
@@ -371,6 +389,156 @@ function addBox(buf, cx, cz, w, d, y0, y1, r, g, b, topShade) {
   buf.quad(x0, y1, z1, x1, y1, z1, x1, y1, z0, x0, y1, z0, 0, 1, 0, r * topShade, g * topShade, b * topShade);
 }
 
+// --- the interior builder (step 6) ----------------------------------------------
+
+/**
+ * Rim bands closing the 0.25 m cut edge of a slab hole, facing into the hole.
+ * The near edge (the floor-level stair access, opening.near) gets no rim: the
+ * arrival tread butts up against it there, and a rim would z-fight with the
+ * tread's end face.
+ */
+function addHoleRims(buf, opening, y0, y1, c) {
+  const { minX, maxX, minZ, maxZ, near } = opening;
+  if (near !== 'minX') {
+    buf.quad(minX, y0, minZ, minX, y0, maxZ, minX, y1, maxZ, minX, y1, minZ, 1, 0, 0, c[0], c[1], c[2]);
+  }
+  if (near !== 'maxX') {
+    buf.quad(maxX, y0, maxZ, maxX, y0, minZ, maxX, y1, minZ, maxX, y1, maxZ, -1, 0, 0, c[0], c[1], c[2]);
+  }
+  if (near !== 'minZ') {
+    buf.quad(minX, y0, minZ, maxX, y0, minZ, maxX, y1, minZ, minX, y1, minZ, 0, 0, 1, c[0], c[1], c[2]);
+  }
+  if (near !== 'maxZ') {
+    buf.quad(maxX, y0, maxZ, minX, y0, maxZ, minX, y1, maxZ, maxX, y1, maxZ, 0, 0, -1, c[0], c[1], c[2]);
+  }
+}
+
+/**
+ * Rim bands at courtyard edges for one slab level: the hole's own edges,
+ * facing into the courtyard (the same away-from-material convention the
+ * facade ring loop uses, hole rings being CW-negative).
+ */
+function addCourtyardRims(buf, rings, y0, y1, c) {
+  for (let ri = 1; ri < rings.length; ri++) {
+    const ring = rings[ri];
+    if (!Array.isArray(ring) || ring.length < 4) continue;
+    const area = signedArea(ring);
+    if (!Number.isFinite(area) || Math.abs(area) < 1e-6) continue;
+    const flip = area < 0 ? 1 : -1;
+    for (let i = 0; i < ring.length - 1; i++) {
+      const p0 = ring[i];
+      const p1 = ring[i + 1];
+      if (!isPt(p0) || !isPt(p1)) continue;
+      const dx = p1[0] - p0[0];
+      const dz = p1[1] - p0[1];
+      const L = Math.hypot(dx, dz);
+      if (L < 0.05) continue;
+      const ux = dx / L;
+      const uz = dz / L;
+      buf.quad(
+        p0[0], y0, p0[1], p1[0], y0, p1[1], p1[0], y1, p1[1], p0[0], y1, p0[1],
+        flip * uz, 0, -flip * ux, c[0], c[1], c[2]
+      );
+    }
+  }
+}
+
+/**
+ * The multi-storey interior of one enterable building: upper slabs with the
+ * stairwell hole, rim bands at every cut edge, the cap ceiling sealing the
+ * top floor, and the U-turn stair with its railings. Everything is drawn from
+ * the plan's own arrays — the same treads the support registry queries and
+ * the same railing rects the loaders register as colliders — so what the eye
+ * sees and what the feet feel are one source of truth.
+ *
+ * Z-FIGHTING DISCIPLINE
+ * Consecutive tread boxes are exactly one riser thick, so neighbouring boxes
+ * share an edge line and never a coplanar face; the landing is inset 4 mm
+ * from the first flight's top tread for the same reason (its support rect in
+ * the plan is untouched — the inset is geometry-only).
+ */
+function buildInterior(buf, rings, interior) {
+  const opening = interior.opening;
+
+  // --- slabs -------------------------------------------------------------------
+  // The footprint minus the stairwell hole at every upper level: a walkable
+  // top and a bright underside (storeys are lit by hemisphere fill only — the
+  // same reasoning that boosts the step-5 lobby ceiling). addHorizontal
+  // normalises the hole ring's winding, so the ring can be written either way.
+  const holeRing = [
+    [opening.minX, opening.minZ],
+    [opening.maxX, opening.minZ],
+    [opening.maxX, opening.maxZ],
+    [opening.minX, opening.maxZ],
+    [opening.minX, opening.minZ],
+  ];
+  const slabRings = rings.concat([holeRing]);
+
+  _c.setHSL(0.08, 0.03, 0.5);
+  const topC = [_c.r, _c.g, _c.b];
+  _c.setHSL(0.6, 0.02, 0.74);
+  const underC = [_c.r * 1.3, _c.g * 1.3, _c.b * 1.3];
+  _c.setHSL(0.08, 0.03, 0.62);
+  const rimC = [_c.r, _c.g, _c.b];
+
+  for (const y of interior.slabYs) {
+    addHorizontal(buf, slabRings, y, true, false, topC[0], topC[1], topC[2]);
+    addHorizontal(buf, slabRings, y - SLAB_T, false, true, underC[0], underC[1], underC[2]);
+    addHoleRims(buf, opening, y - SLAB_T, y, rimC);
+    addCourtyardRims(buf, rings, y - SLAB_T, y, rimC);
+  }
+
+  // --- cap ceiling: seals the top floor. No hole — the shaft ends here, and
+  // from the top floor the stair reads as a hole in the floor with the shaft
+  // dropping away beneath it.
+  _c.setHSL(0.6, 0.02, 0.74);
+  addHorizontal(buf, rings, interior.capY, false, true, _c.r * 1.3, _c.g * 1.3, _c.b * 1.3);
+
+  // --- stair -------------------------------------------------------------------
+  const t = interior.treads;
+  const PER_STAIR = TREADS * 2 + 1;
+  _c.setHSL(0.08, 0.03, 0.56);
+  const treadC = [_c.r, _c.g, _c.b];
+  for (let i = 0; i < t.length; i += 5) {
+    const idx = i / 5;
+    const s = Math.floor(idx / PER_STAIR);
+    const j = idx - s * PER_STAIR;
+    const riser = s === 0 ? (FLOOR_H - FLOOR_Y) / (TREADS * 2) : FLOOR_H / (TREADS * 2);
+    let x0 = t[i];
+    let z0 = t[i + 1];
+    let x1 = t[i + 2];
+    let z1 = t[i + 3];
+    if (j === TREADS) {
+      // Landing: inset the edge shared with the first flight's top tread.
+      const prev = (s * PER_STAIR + TREADS - 1) * 5;
+      const eps = 0.004;
+      if (Math.abs(t[prev + 3] - z0) < 1e-9) z0 += eps;
+      else if (Math.abs(t[prev + 1] - z1) < 1e-9) z1 -= eps;
+      else if (Math.abs(t[prev + 2] - x0) < 1e-9) x0 += eps;
+      else if (Math.abs(t[prev] - x1) < 1e-9) x1 -= eps;
+    }
+    addBox(buf, (x0 + x1) / 2, (z0 + z1) / 2, x1 - x0, z1 - z0, t[i + 4] - riser, t[i + 4], treadC[0], treadC[1], treadC[2], 1.06);
+  }
+
+  // --- railings ------------------------------------------------------------------
+  _c.setHSL(0.6, 0.02, 0.34);
+  for (const r of interior.railings) {
+    addBox(
+      buf,
+      (r.minX + r.maxX) / 2,
+      (r.minZ + r.maxZ) / 2,
+      r.maxX - r.minX,
+      r.maxZ - r.minZ,
+      r.y0,
+      r.y1,
+      _c.r,
+      _c.g,
+      _c.b,
+      1.0
+    );
+  }
+}
+
 // --- the builder ---------------------------------------------------------------
 
 /**
@@ -389,6 +557,11 @@ export function buildBuildingGeometry(b) {
   const H = Number.isFinite(b.height) && b.height > 0 ? b.height : 10;
 
   const door = planDoor(b);
+  // Step 6: when the building is tall enough and the footprint can host the
+  // stairwell, the lobby becomes a stack of floors with a U-turn stair. The
+  // plan is null for single-storey enterables and for sealed buildings; both
+  // keep the step-5 behaviour exactly.
+  const interior = door ? planInterior(b, door) : null;
   const rand = mulberry32(hash32(String(b.id == null ? '' : b.id) + '|' + H));
 
   // Per-building facade tint: greys with a whisper of warm or cool cast, so
@@ -543,19 +716,20 @@ export function buildBuildingGeometry(b) {
 
       // -- interior liner (enterable buildings) --------------------------------
       // Exterior walls are one-sided: front faces point away from the building,
-      // which is right for the street and wrong from inside the lobby — stand
-      // in one and the far wall backface-culls away and the city shows
-      // through it. Enterable buildings therefore get a liner: a plain
-      // two-sided-free surface 3 cm inside the wall plane, facing the lobby,
-      // split around the door opening exactly like the exterior bands. Only
-      // the lobby height needs lining (the floors and ceiling close the room),
-      // so this is a handful of quads per edge, not a second facade.
+      // which is right for the street and wrong from inside — stand in a room
+      // and the far wall backface-culls away and the city shows through it.
+      // Enterable buildings therefore get a liner: a plain two-sided-free
+      // surface 3 cm inside the wall plane, facing the room, split around the
+      // door opening exactly like the exterior bands. One band per storey:
+      // floor surface to the underside of the ceiling above. A single-storey
+      // lobby lines 0..CEIL_Y+0.08 as before; a multi-storey building lines
+      // every level, and only the ground level splits around the door.
       if (door) {
         const lin = [0.62, 0.6, 0.57]; // warm interior grey
         const inx = -nx;
         const inz = -nz;
         const seg = (t0, t1, y0, y1) => {
-          if (t1 - t0 < 1e-6) return;
+          if (t1 - t0 < 1e-6 || y1 - y0 < 1e-6) return;
           buf.quad(
             p0[0] + ux * t0 + inx * 0.03, y0, p0[1] + uz * t0 + inz * 0.03,
             p0[0] + ux * t1 + inx * 0.03, y0, p0[1] + uz * t1 + inz * 0.03,
@@ -564,13 +738,24 @@ export function buildBuildingGeometry(b) {
             inx, 0, inz, lin[0], lin[1], lin[2]
           );
         };
-        const top = CEIL_Y + 0.08;
-        if (isDoor) {
-          seg(0, door.t0, 0, top);
-          seg(door.t1, L, 0, top);
-          seg(0, L, door.height, top); // wall above the door head
+        const levels = [];
+        if (interior) {
+          for (let k = 0; k <= interior.K; k++) {
+            const y0 = k === 0 ? 0 : k * FLOOR_H;
+            const y1 = k < interior.K ? (k + 1) * FLOOR_H - SLAB_T : interior.capY;
+            levels.push([y0, y1, k === 0]);
+          }
         } else {
-          seg(0, L, 0, top);
+          levels.push([0, CEIL_Y + 0.08, true]);
+        }
+        for (const [y0, y1, splitDoor] of levels) {
+          if (isDoor && splitDoor) {
+            seg(0, door.t0, y0, y1);
+            seg(door.t1, L, y0, y1);
+            if (y1 > door.height + 1e-9) seg(0, L, door.height, y1); // above the head
+          } else {
+            seg(0, L, y0, y1);
+          }
         }
       }
 
@@ -594,13 +779,19 @@ export function buildBuildingGeometry(b) {
 
   // --- lobby (enterable buildings only) ---------------------------------------
   if (door) {
-    // Floor: warm interior slab. Ceiling: bright, boosted — the lobby is lit
-    // by hemisphere fill only (the sun reaches it through the door), so the
-    // ceiling carries the room.
+    // Floor: warm interior slab. Single-storey buildings keep the step-5
+    // ceiling; multi-storey ones get the full interior instead (slabs, stair,
+    // railings — see buildInterior), the first slab replacing this ceiling.
     _c.setHSL(0.07, 0.05, 0.4);
     addHorizontal(buf, rings, FLOOR_Y, true, false, _c.r, _c.g, _c.b);
-    _c.setHSL(0.6, 0.02, 0.74);
-    addHorizontal(buf, rings, CEIL_Y, false, true, _c.r * 1.3, _c.g * 1.3, _c.b * 1.3);
+    if (interior) {
+      buildInterior(buf, rings, interior);
+    } else {
+      // Ceiling: bright, boosted — the lobby is lit by hemisphere fill only
+      // (the sun reaches it through the door), so the ceiling carries the room.
+      _c.setHSL(0.6, 0.02, 0.74);
+      addHorizontal(buf, rings, CEIL_Y, false, true, _c.r * 1.3, _c.g * 1.3, _c.b * 1.3);
+    }
 
     // Door frame: two jambs and a soffit lining the reveal.
     const [ax, az] = door.a;
@@ -659,6 +850,19 @@ export function buildBuildingGeometry(b) {
             d = t;
           }
           if (!fits(x, z, w + 0.3, d + 0.3)) continue;
+          // Keep clear of the stairwell (and a margin around it) on the ground
+          // floor: furniture in the shaft would be a surprise on every flight.
+          if (interior) {
+            const o = interior.opening;
+            if (
+              x + w / 2 + 0.4 > o.minX &&
+              x - w / 2 - 0.4 < o.maxX &&
+              z + d / 2 + 0.4 > o.minZ &&
+              z - d / 2 - 0.4 < o.maxZ
+            ) {
+              continue;
+            }
+          }
           const c = furniture[Math.floor(rand() * furniture.length)];
           addBox(buf, x, z, w, d, FLOOR_Y, FLOOR_Y + 0.72 + rand() * 0.35, c[0], c[1], c[2], 0.85);
           break;

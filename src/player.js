@@ -13,6 +13,10 @@ export const PLAYER_DEFAULTS = {
 
 export const PLAYER_RADIUS = 0.35; // collision circle radius (m)
 
+// How high a step the feet can take without a jump (m). Stair risers are
+// ~0.17 m, so a climb is always "reachable"; a 0.9 m railing never is.
+export const SUPPORT_STEP_UP = 0.55;
+
 const MOVE_KEYS = {
   forward: ['KeyW', 'ArrowUp'],
   back: ['KeyS', 'ArrowDown'],
@@ -29,11 +33,17 @@ export class Player {
     this.dom = domElement;
     this.cfg = { ...PLAYER_DEFAULTS, ...opts };
 
-    // Eye position; y stays at eye height (flat world, no jumping).
+    // Eye position. groundY is the foot height the support registry last
+    // reported (0 on the street); the eye rides eyeHeight above it, eased so
+    // treads and slabs glide instead of stepping (step 6).
+    this.groundY = 0;
     this.position = new THREE.Vector3(0, this.cfg.eyeHeight, 0);
     this.velocity = new THREE.Vector3();
     this.yaw = 0;
     this.pitch = 0;
+
+    // Reused every frame by solids.resolve — no per-frame allocation.
+    this._span = { yMin: 0, yMax: 0 };
 
     this.keys = new Set();
     this.locked = false;
@@ -67,7 +77,7 @@ export class Player {
     return this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
   }
 
-  update(dt) {
+  update(dt, supports) {
     const f = this._axis('forward', 'back');
     const r = this._axis('right', 'left');
 
@@ -93,9 +103,43 @@ export class Player {
     this.position.x += this.velocity.x * dt;
     this.position.z += this.velocity.z * dt;
 
+    // Step 6: ride the supports. The query happens at the new XZ with the
+    // current foot height as the reach reference, so a 0.17 m riser is always
+    // in reach (climb) and walking off a slab edge simply lowers the answer
+    // (descend / fall through the stairwell). Small deltas ease fast — the
+    // climb reads as one smooth ramp, not a staircase of hops; large ones
+    // (a drop through the stairwell hole) ease slower, which reads as falling.
+    if (supports && supports.query) {
+      const g = supports.query(this.position.x, this.position.z, this.groundY, SUPPORT_STEP_UP);
+      const d = g - this.groundY;
+      if (Math.abs(d) > 1e-4) {
+        const rate = Math.abs(d) <= 0.35 ? 26 : 10;
+        this.groundY += d * (1 - Math.exp(-rate * dt));
+      }
+    }
+    this.position.y = this.groundY + this.cfg.eyeHeight;
+
     this._updateHeadBob(dt);
     this._updateSteps();
     this._updateFov(dt, moving);
+    this._applyCamera();
+  }
+
+  /**
+   * Vertical extent handed to solids.resolve: feet to just above the head.
+   * A railing at foot level stops the player; the same railing three storeys
+   * up is outside the span and stops nothing.
+   */
+  ySpan() {
+    this._span.yMin = this.groundY + 0.02;
+    this._span.yMax = this.groundY + 1.8;
+    return this._span;
+  }
+
+  /** Set the foot height immediately (spawn snaps, teleports onto a floor). */
+  setGround(y) {
+    this.groundY = y;
+    this.position.y = this.groundY + this.cfg.eyeHeight;
     this._applyCamera();
   }
 
@@ -163,9 +207,11 @@ export class Player {
     return this.sensMult;
   }
 
-  teleport(x, z) {
+  teleport(x, z, groundY = 0) {
     this.position.x = x;
     this.position.z = z;
+    this.groundY = groundY;
+    this.position.y = this.groundY + this.cfg.eyeHeight;
     this.velocity.set(0, 0, 0);
     this.bobPhase = 0;
     this.bobAmp = 0;
