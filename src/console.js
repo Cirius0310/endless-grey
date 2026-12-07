@@ -121,6 +121,124 @@ export function createDevConsole({ player, world, solids, lighting, debugApi, ui
         print('block cleared');
       },
     },
+    city: {
+      usage: '[path|clear]',
+      desc: 'load a streamed city (no args: the tileset; tileset index or monolithic asset)',
+      async run(args) {
+        const arg = args[0];
+        if (!arg || arg === 'clear') {
+          debugApi.clearCity();
+          print('city unloaded');
+          return;
+        }
+        const url = arg === '1' ? 'assets/blocks/midtown-tiles/index.json' : arg;
+        print(`loading ${url} …`);
+        const s = await debugApi.loadCity(url);
+        if (!s) return;
+        print(
+          `city: ${s.kind}, ${s.chunksTotal} chunks (${s.gridSize} m), ` +
+            `${s.chunksBuilt} resident, ${s.buildingsResident}/${s.buildingsTotal} buildings, ` +
+            `${s.drawCalls} draw call(s), ${s.triangles} tris, ` +
+            `${s.colliders} colliders`
+        );
+        if (s.buildMs || s.totalBuildMs) {
+          print(`built ${s.builds} chunk(s) in ${s.totalBuildMs} ms (last ${s.lastBuildMs} ms)`);
+        }
+        if (s.errors.length) print(`${s.errors.length} tile error(s): ${s.errors[0]}`, 'err');
+        // Buildings are collision boundaries, not volumes, so a spawn that lands
+        // inside a footprint would otherwise stay there. Settled first, so the
+        // chunk under the player already has its colliders.
+        if (solids.escape && solids.escape(player.position, PLAYER_RADIUS)) {
+          print('spawn was inside a footprint; moved to the nearest street');
+        }
+      },
+    },
+    chunk: {
+      usage: 'stats|list|load <m>|unload <m>|budget <ms>|grid <m>|flush',
+      desc: 'inspect and tune chunk streaming',
+      async run(args) {
+        const sub = (args[0] || 'stats').toLowerCase();
+
+        if (sub === 'stats') {
+          const s = debugApi.streamStats();
+          if (!s.loaded) {
+            print('no city loaded — try `city`');
+            return;
+          }
+          print(
+            `${s.kind} ${s.url}\n` +
+              `  chunks   ${s.chunksBuilt} built / ${s.chunksTotal} total ` +
+              `(${s.chunksReady} queued, ${s.chunksFetching} fetching, ${s.chunksErrored} errored)\n` +
+              `  draws    ${s.drawCalls} chunk mesh(es), ${s.triangles} tris resident\n` +
+              `  buildings ${s.buildingsResident}/${s.buildingsTotal} resident, ${s.buildingsSkipped} skipped\n` +
+              `  collision ${s.colliders} prisms, solids.count ${solids.count}\n` +
+              `  policy   grid ${s.gridSize} m, load ${s.loadRadius} m, unload ${s.unloadRadius} m, ` +
+              `budget ${s.buildBudgetMs} ms/frame\n` +
+              `  builds   ${s.builds} total, ${s.totalBuildMs} ms cumulative, last ${s.lastBuildMs} ms\n` +
+              `  cache    ${s.dataCached}/${s.dataCacheLimit} tiles held`
+          );
+          return;
+        }
+
+        if (sub === 'list') {
+          const rows = debugApi.streamResident();
+          if (!rows.length) {
+            print('no resident chunks');
+            return;
+          }
+          print(`${rows.length} resident chunk(s), nearest first:`);
+          for (const r of rows) {
+            print(
+              `  ${r.key.padStart(9)}  ${String(r.buildings).padStart(4)} bldgs  ` +
+                `${String(r.triangles).padStart(6)} tris  ${String(r.colliders).padStart(4)} col  ` +
+                `${String(r.distance).padStart(6)} m  ${r.buildMs} ms`
+            );
+          }
+          return;
+        }
+
+        if (sub === 'load') {
+          const r = debugApi.setStreamRadii({ load: needNum(args, 1, 'load') });
+          print(`load radius ${r.load} m, unload ${r.unload} m`);
+          return;
+        }
+
+        if (sub === 'unload') {
+          const r = debugApi.setStreamRadii({ unload: needNum(args, 1, 'unload') });
+          print(`load radius ${r.load} m, unload ${r.unload} m`);
+          return;
+        }
+
+        if (sub === 'budget') {
+          const ms = debugApi.setStreamBudget(needNum(args, 1, 'budget'));
+          print(`build budget ${ms} ms/frame`);
+          return;
+        }
+
+        if (sub === 'grid') {
+          try {
+            const n = debugApi.setStreamGridSize(needNum(args, 1, 'grid'));
+            print(`chunk grid ${n} m`);
+          } catch (e) {
+            print(e.message, 'err');
+          }
+          return;
+        }
+
+        if (sub === 'flush') {
+          const before = debugApi.streamStats();
+          await debugApi.loadCity(before.url);
+          const after = debugApi.streamStats();
+          print(
+            `flushed: ${after.chunksBuilt}/${after.chunksTotal} chunks resident, ` +
+              `${after.drawCalls} draw call(s)`
+          );
+          return;
+        }
+
+        print('unknown subcommand — try: stats, list, load, unload, budget, grid, flush', 'err');
+      },
+    },
     tp: {
       usage: 'x z [yaw]',
       desc: 'teleport',

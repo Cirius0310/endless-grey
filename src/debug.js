@@ -9,7 +9,7 @@ const round = (v, p = 2) => Number(v.toFixed(p));
  * Debug overlay (F3) plus the window.DEBUG API used for headless
  * screenshots and scripted actions (see scripts/shot.js).
  */
-export function createDebug({ renderer, player, world, solids, lighting, block }) {
+export function createDebug({ renderer, player, world, solids, lighting, block, stream }) {
   const hud = document.getElementById('hud');
   const hudText = document.getElementById('hud-text');
   const spark = document.getElementById('hud-spark');
@@ -60,6 +60,7 @@ export function createDebug({ renderer, player, world, solids, lighting, block }
               tallest: block.info.tallest,
             }
           : null,
+        stream: stream.loaded ? stream.stats() : null,
         grid: world.gridOn,
         hud: hudVisible,
         shadows: lighting.shadowsOn,
@@ -128,6 +129,44 @@ export function createDebug({ renderer, player, world, solids, lighting, block }
     /** Unload the block, leaving hand-placed test boxes untouched. */
     clearBlock() {
       block.clear();
+    },
+
+    /**
+     * Load a streamed city: a tileset index (lazy per-tile fetch) or a
+     * monolithic asset (chunked in memory). Resolves with the streaming cost
+     * record once the resident set around the player is built.
+     */
+    loadCity(url = 'assets/blocks/midtown-tiles/index.json') {
+      return stream.load(url, player.position);
+    },
+
+    clearCity() {
+      stream.clear();
+    },
+
+    /** Streaming cost record: resident chunks, buildings, colliders, draw calls. */
+    streamStats() {
+      return stream.stats();
+    },
+
+    /** Resident chunks, nearest first. */
+    streamResident() {
+      return stream.resident();
+    },
+
+    setStreamRadii({ load, unload } = {}) {
+      if (load != null) stream.setLoadRadius(load);
+      if (unload != null) stream.setUnloadRadius(unload);
+      return { load: stream.loadRadius, unload: stream.unloadRadius };
+    },
+
+    setStreamBudget(ms) {
+      return stream.setBuildBudget(ms);
+    },
+
+    /** Re-partition a monolithic asset at a new chunk size (tilesets refuse). */
+    setStreamGridSize(n) {
+      return stream.setGridSize(n);
     },
 
     setGrid(on) {
@@ -247,13 +286,22 @@ export function createDebug({ renderer, player, world, solids, lighting, block }
     hudTimer = 0;
 
     const s = api.stats();
-    hudText.textContent = [
+    const lines = [
       `FPS ${s.fps}  (${s.frameMs} ms)   calls ${s.drawCalls}  tris ${s.triangles}`,
       `pos ${s.position.x}, ${s.position.y}, ${s.position.z}   yaw ${s.yawDeg}°  pitch ${s.pitchDeg}°`,
       `speed ${s.speed} m/s ${s.running ? 'RUN' : 'walk'}   fov ${s.fov}   steps ${s.steps}`,
       `bob ${s.headBob ? 'on' : 'off'}  grid ${s.grid ? 'on' : 'off'}  snd ${s.muted ? 'off' : 'on'}  grain x${s.grain}`,
       `walk ${s.walkSpeed} m/s  run ${s.runSpeed} m/s  sens x${s.sensMult}   G grid, M mute, F3 hud`,
-    ].join('\n');
+    ];
+    if (s.stream) {
+      const st = s.stream;
+      lines.push(
+        `chunks ${st.chunksBuilt}/${st.chunksTotal} resident  bldgs ${st.buildingsResident}/` +
+          `${st.buildingsTotal}  colliders ${st.colliders}  queue ${st.chunksReady}+${st.chunksFetching}` +
+          `  grid ${st.gridSize} m  r ${st.loadRadius}/${st.unloadRadius}`
+      );
+    }
+    hudText.textContent = lines.join('\n');
   }
 
   return { api, tick };

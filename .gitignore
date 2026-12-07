@@ -7,9 +7,9 @@ shots/screenshot-*
 shots/perf-*
 shots/debug-*
 
-# raw Overpass responses cached by scripts/fetch-block.js; the derived,
-# committed block assets under assets/blocks/ are what the game reads
-shots/overpass-cache.json
+# raw Overpass responses cached by scripts/fetch-block.js, keyed by bbox; the
+# derived, committed block assets under assets/blocks/ are what the game reads
+shots/overpass-cache*.json
 
 # misc
 .DS_Store

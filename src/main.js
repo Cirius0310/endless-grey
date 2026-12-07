@@ -5,6 +5,7 @@ import { Player, PLAYER_DEFAULTS, PLAYER_RADIUS } from './player.js';
 import { createDebug } from './debug.js';
 import { createSolids } from './solids.js';
 import { createBlock } from './block.js';
+import { createCityStream } from './stream.js';
 import { createUI } from './ui.js';
 import { createMenu } from './menu.js';
 import { createDevConsole } from './console.js';
@@ -36,8 +37,11 @@ const world = createWorld(scene);
 const lighting = createLighting({ scene, renderer });
 const solids = createSolids(scene);
 const block = createBlock({ scene, solids });
+// The two loaders share one massing material so the shader is compiled once for
+// the whole city, whether it arrives as a spike or as streamed chunks.
+const stream = createCityStream({ scene, solids });
 const player = new Player(camera, canvas);
-const debug = createDebug({ renderer, player, world, solids, lighting, block });
+const debug = createDebug({ renderer, player, world, solids, lighting, block, stream });
 const ui = createUI({ renderer, scene, camera, debugApi: debug.api });
 const devconsole = createDevConsole({ player, world, solids, lighting, debugApi: debug.api, uiApi: ui });
 const menu = createMenu({ player, world, solids, renderer, scene, camera, debugApi: debug.api, uiApi: ui, consoleApi: devconsole });
@@ -87,24 +91,23 @@ if (grain != null) world.setGrain(Number(grain));
 if (q.get('box') === '1') solids.addBox(0, -8, 4, 2, 3); // test solid in front of spawn
 
 // ?block=1 loads the spike block, ?block=<path> loads any asset produced by
-// scripts/fetch-block.js. The load is async, so `ready` (which shot.js waits
-// on) is held until it settles — otherwise a screenshot can race the fetch and
-// capture an empty world, which reads as "the loader is broken" when it isn't.
-let blockSettled = true;
+// scripts/fetch-block.js. ?city=1 loads the streamed tileset, ?city=<path>
+// loads any asset the streaming loader understands (a tileset index, or a
+// monolithic asset chunked in memory). Both loads are async, so `ready` (which
+// shot.js waits on) is held until they settle — otherwise a screenshot can race
+// the fetch and capture an empty world, which reads as "the loader is broken"
+// when it isn't.
+let pending = 0;
 const blockParam = q.get('block');
+const cityParam = q.get('city');
+
 if (blockParam) {
   const url = blockParam === '1' ? 'assets/blocks/midtown.json' : blockParam;
-  blockSettled = false;
+  pending++;
   block
     .load(url)
     .then((info) => {
-      // A footprint can contain the spawn (the spike block is anchored on the
-      // Empire State Building, so it does). Buildings collide as boundaries,
-      // not volumes, so nothing would otherwise push the player back onto the
-      // street — they would simply walk around inside the lobby forever.
-      if (solids.escape(player.position, PLAYER_RADIUS)) {
-        console.log('[block] spawn was inside a footprint; moved to the nearest street');
-      }
+      escapeSpawnIfNeeded();
       if (info) {
         console.log(
           '[block]',
@@ -121,8 +124,54 @@ if (blockParam) {
       console.error('[block] load failed:', e.message);
     })
     .finally(() => {
-      blockSettled = true;
+      pending--;
     });
+}
+
+if (cityParam) {
+  const url = cityParam === '1' ? 'assets/blocks/midtown-tiles/index.json' : cityParam;
+  pending++;
+  stream
+    .load(url, player.position)
+    .then((s) => {
+      // Same spawn trap as the spike loader: a footprint can contain the spawn,
+      // and buildings collide as boundaries rather than volumes, so nothing
+      // would otherwise push the player back onto the street. Settled first, so
+      // the chunk under the player has its colliders by the time we test.
+      escapeSpawnIfNeeded();
+      if (s) {
+        console.log(
+          '[city]',
+          s.kind,
+          s.chunksTotal,
+          'chunks,',
+          s.chunksBuilt,
+          'resident,',
+          s.buildingsResident,
+          'of',
+          s.buildingsTotal,
+          'buildings,',
+          s.drawCalls,
+          'draw calls'
+        );
+      }
+    })
+    .catch((e) => {
+      console.error('[city] load failed:', e.message);
+    })
+    .finally(() => {
+      pending--;
+    });
+}
+
+function escapeSpawnIfNeeded() {
+  // A footprint can contain the spawn (the spike block is anchored on the Empire
+  // State Building, so it does). Buildings collide as boundaries, not volumes,
+  // so nothing would otherwise push the player back onto the street — they
+  // would simply walk around inside the lobby forever.
+  if (solids.escape(player.position, PLAYER_RADIUS)) {
+    console.log('[city] spawn was inside a footprint; moved to the nearest street');
+  }
 }
 
 function d2r(d) {
@@ -144,15 +193,19 @@ renderer.setAnimationLoop(() => {
   player.update(dt);
   solids.resolve(player.position, PLAYER_RADIUS);
   world.follow(player.position);
+  stream.update(player.position);
   lighting.update(player.position, solids.count);
   renderer.render(scene, camera);
   debug.tick(dt);
   ui.tick(dt);
 
   frames++;
-  if (!debug.api.ready && blockSettled && frames > 1) {
+  if (!debug.api.ready && pending === 0 && frames > 1) {
     debug.api.ready = true; // shot.js waits for this before acting
   }
 });
 // Internal hook for headless debugging (scripts/shot.js --eval).
-window.__dev = { renderer, scene, camera, player, world, lighting, solids, block, menu, console: devconsole };
+window.__dev = {
+  renderer, scene, camera, player, world, lighting, solids,
+  block, stream, menu, console: devconsole,
+};

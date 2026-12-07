@@ -17,6 +17,10 @@ Open the URL, click to capture the mouse. three.js is vendored in `vendor/`,
 so nothing else is needed at runtime. `LAUNCH_NO_OPEN=1` skips the browser
 (CI/remote), `PORT=…` changes the port.
 
+Query params: `?city=1` streams the Midtown tileset (see step 4 below),
+`?block=1` loads the whole-block spike, `?ui=0` skips the menu (the headless
+harness path), `?pos=x,z&yaw=…&pitch=…` places the player.
+
 ## Developer console
 
 Backquote (`` ` ``) or the panel's **con** button opens an in-page console —
@@ -30,6 +34,8 @@ way while the console owns the mouse.
 | `box [x z w d h]`   | spawn a solid box (no args: 2×2×3, 3 m ahead)  |
 | `block <path>`      | load a city block asset (no args: the spike block) |
 | `clearblock`        | unload the block, keeping hand-placed boxes    |
+| `city <path>`       | load a streamed city (no args: the Midtown tileset) |
+| `chunk <sub>`       | `stats` / `list` / `load` / `unload` / `budget` / `grid` / `flush` — inspect and tune streaming |
 | `clear`             | remove all boxes                               |
 | `tp x z [yaw]`      | teleport                                       |
 | `look yaw [pitch]`  | set camera angles                              |
@@ -182,13 +188,16 @@ A small center crosshair is always on (hidden together with the panel via
 ## Tests
 
 `npm test` runs the headless regression suite (`scripts/test.js`) against real
-Chrome: 45 assertions covering movement math (walk/run/diagonal speeds, axis
+Chrome: 69 assertions covering movement math (walk/run/diagonal speeds, axis
 directions, yaw-only movement, braking), camera (look signs, pitch clamp,
 sensitivity hotkeys + clamps, FOV kick), collision (head-on stop, wall slide,
 non-penetration invariant, inside-box escape, corridor gap, empty-world
 baseline), lighting/shadows (sun casts, ground + boxes receive/cast, shadow
 toggle, map-size clamp, sun direction, `light` console group, draw-call budget
-with the shadow pass), menu (shows on load, Start hides it, settings pane
+with the shadow pass), chunk streaming (grid consistency, one-chunk-per-
+building, resident fraction, spike/stream geometry equality, collider residency
+and eviction leaks, hysteresis, build budget, grid re-chunking, missing tiles),
+menu (shows on load, Start hides it, settings pane
 controls apply and persist — including shadows + sun — pause re-shows it,
 `?ui=0` skips it), console (opens on backquote, typing is inert to the game,
 box/clear/tp/pos/help/js commands, history, Start closes it), UI toggles,
@@ -219,7 +228,8 @@ Verified headlessly: head-on stop lands exactly on face + radius, diagonal
 approach slides along the face plane, clear restores free movement.
 
 Next city steps, in order: ~~instancing pipeline~~ → **real-block spike** (done,
-below) → shadow strategy for a city → chunk streaming → sourced-asset dressing.
+below) → ~~shadow strategy for a city~~ → **chunk streaming** (done, step 4
+below) → sourced-asset dressing.
 
 ## City groundwork, step 2: the real-block spike
 
@@ -359,6 +369,115 @@ coverage is identical to `receiveShadow = false` to two decimals at el 80 and
 hides most of it), and `light map N` now sizes each cascade cell, so the atlas
 is 3×N².
 
+## Step 4: chunk streaming
+
+The spike loads a whole asset and merges it into one mesh. That is the right
+shape for a *measurement* and the wrong shape for a city you walk through: its
+cost is O(asset), so the asset can never grow past what you are willing to pay
+for up front, and "endless" is out of the question. Step 4 keeps the same
+geometry pipeline and changes only the **unit of residence** — a chunk, not the
+asset.
+
+```bash
+node scripts/fetch-block.js --tile=128 \
+  --out=assets/blocks/midtown-tiles/index.json \
+  --lat-min=40.738534 --lon-min=-73.998685 --lat-max=40.758346 --lon-max=-73.972635
+#   http://localhost:8080/?city=1        # renders it
+```
+
+`src/chunks.js` is the chunk grid; `src/stream.js` is the residency manager;
+`src/massing.js` holds the extrusion and material both loaders share.
+
+### The grid, and why the split rule lives in one file
+
+An axis-aligned lattice over world XZ, anchored at the **origin** — not at the
+player (a player-anchored grid re-keys every chunk on every step and thrashes
+the resident set) and not at the asset bbox (an asset-relative grid slides when
+a second asset loads). A building belongs to the chunk containing its footprint
+centroid: not "every chunk it overlaps", because a building drawn into four
+chunks would be extruded and merged four times, and a courtyard building
+straddling a lattice line would z-fight with itself.
+
+The consequence is that a chunk's geometry overhangs its own rect by up to one
+building. That is why residency is measured against each chunk's **content
+bounds** — the union of its buildings' footprints — and why `distanceToRect`
+measures to a rect rather than to a centre: a 128 m chunk's centre is 90 m from
+its own corner, so a centre test would load and unload chunks the player is
+standing inside of.
+
+Because the runtime *and* the offline fetcher both have to agree on membership
+byte for byte, `chunkOfBuilding` is a named export of `src/chunks.js` and
+`fetch-block.js` imports it, exactly as it already imports `geo.js`. If they
+disagreed, the failure would be invisible: a building lands in tile A, the
+runtime looks for it in chunk B, and it either never appears or appears twice.
+
+### The policy
+
+Every frame each chunk is measured against the player. Inside `loadRadius` it
+is wanted; outside `unloadRadius` it is dropped. The gap between them is the
+hysteresis band, and it is the difference between streaming and thrashing —
+without it, walking along a chunk boundary loads and unloads the same tile every
+few frames, which is strictly worse than never streaming.
+
+Two independent budgets, because they are bounded by different things:
+
+- **Builds** are CPU (extrude, merge, upload) and are capped by a per-frame
+  *time* budget, nearest first. A teleport across the city therefore costs a few
+  slightly-long frames instead of one multi-second stall.
+- **Fetches** are network and are capped by concurrency (6), pipelined ahead of
+  the build queue so a tile is usually decoded before it is needed.
+
+Colliders follow residency rather than data: a chunk's prisms are added when its
+mesh is built and removed when it is evicted, under a per-chunk tag
+(`chunk:<cx>,<cz>`) so `solids.clearBlock` can still remove the spike block and
+leave hand-placed boxes alone. That keeps `solids.count` bounded by the resident
+set — the whole point. Eviction frees the GPU buffer and the collider list but
+keeps the decoded footprints in an LRU-capped cache (512 tiles), because
+re-fetching a tile you just walked out of is worse than holding a few
+kilobytes; the cap is what stops "endless" meaning "until the tab dies".
+
+### What it measured
+
+| | spike (whole asset) | streamed, all resident | streamed tileset, default radii |
+| --- | --- | --- | --- |
+| buildings | 145 | 145 | 864 resident / 4,523 total |
+| triangles | 3,052 | **3,052** | 16,284 |
+| draw calls (city only) | 1 | 16 | 51 |
+| colliders | 145 | 145 | 864 |
+| build time | — | 15 ms | 39 ms |
+| tiles on disk | 1 file | 1 file | 320 tiles / 2.0 MB |
+
+The two loaders produce **exactly** the same triangle count (3,052) from the
+same asset. That is the check that matters: `src/massing.js` is shared, so a
+streamed building is bit-identical to a spiked one, and the test suite pins the
+equality so the extrusion cannot drift into "the streamed city looks slightly
+different". Chunking costs 16 draw calls where merging cost 1 — that is the
+price of residency, and it is what frustum culling and the fog give back.
+
+On the 2.5 km tileset, 51 of 320 tiles are resident at the default 420 m radius:
+**19% of the buildings, 16% of the tiles, and the collider count is 864 rather
+than 4,523.** Teleporting 1.2 km evicts the old set and builds a new one with
+colliders tracking the resident set exactly (864 → 305, then 0 on clear).
+
+### Known limitations
+
+- **`far = 600` is still the binding constraint**, and now a deliberate one: the
+  load radius (420 m) sits just inside the fog's far plane (380 m is the fog,
+  `far` is 600), so a chunk is always complete before any of it is visible and
+  pop-in happens in fully-fogged black. Raising `far` without raising the load
+  radius would make pop-in visible.
+- **Chunk meshes are not LOD'd.** A chunk is either fully built or absent. At
+  128 m tiles the geometry is cheap enough that this has not mattered yet, but
+  the tileset is only 4,523 buildings; a whole city would want distance-based
+  simplification before the merge step.
+- **No prefetch by facing direction.** Residency is radial, so streaming costs
+  are symmetric around the player. Walking down a street loads the same tile
+  count as spinning in place. A velocity-aware bias would cut fetches, at the
+  cost of a policy that is harder to test.
+- **Tile files are pretty-printed off but the index is not**, and there is no
+  binary/Draco path yet. 2.0 MB of JSON for 2.5 km is fine; 100 km² would not
+  be.
+
 ## In-page panel (bottom right)
 
 - **shot** — renders a fresh frame, saves `shots/screenshot-<ts>.png` plus
@@ -396,10 +515,15 @@ sparkline with 60/30 fps guide lines (redrawn every frame while visible).
 | `DEBUG.setSpeeds({walk, run})` | retune speeds live |
 | `DEBUG.setHeadBob(on)` / `DEBUG.setGrid(on)` / `DEBUG.setHud(on)` | toggles |
 | `DEBUG.setShadows(on)` / `DEBUG.setShadowMap(n)` / `DEBUG.setSun(az, el)` | lighting |
+| `DEBUG.loadBlock(path)` / `DEBUG.clearBlock()` | spike block (whole asset, 1 draw call) |
+| `DEBUG.loadCity(path?)` / `DEBUG.clearCity()` | streamed city; resolves with the cost record |
+| `DEBUG.streamStats()` / `DEBUG.streamResident()` | streaming cost record / resident chunks |
+| `DEBUG.setStreamRadii({load, unload})` / `DEBUG.setStreamBudget(ms)` | streaming policy |
+| `DEBUG.setStreamGridSize(n)` | re-chunk a monolithic asset (tilesets refuse) |
 | `DEBUG.screenshot()` / `DEBUG.startRec()` / `DEBUG.stopRec()` | panel actions |
 
 `window.__dev` exposes `{renderer, scene, camera, player, world, lighting,
-solids, menu, console}` for deeper poking from `--eval`.
+solids, block, stream, menu, console}` for deeper poking from `--eval`.
 
 ## Screenshots & scripted actions (headless)
 
@@ -425,6 +549,12 @@ src/main.js         renderer + loop + wiring + query params
 src/world.js        ground quad, lit shader (grid + fog), endless follow
 src/lighting.js     sun + hemisphere, fitted/snapped/throttled shadow camera
 src/solids.js       static AABB colliders + circle resolution (city step 1)
+src/geo.js          world frame: lat/lon -> metres, ring cleanup (city step 2)
+src/block.js        spike block loader: whole asset, one merged mesh
+src/massing.js      footprint extrusion + shared material (both loaders)
+src/chunks.js       chunk grid + the membership rule the fetcher shares
+src/stream.js       chunk streaming: residency, hysteresis, tile fetch, eviction
+src/sunlight.js     cascaded sun shadow rig (city step 3)
 src/menu.js         title menu: Start / Settings pane / pause-on-unlock
 src/console.js      developer console: command language + history + tab-completion
 src/player.js       first-person controller (input, movement, bob)
@@ -436,6 +566,7 @@ scripts/serve.js    zero-dependency static server + save endpoints
 scripts/launch.js   launcher: server + open browser
 scripts/shot.js     headless screenshot/action harness
 scripts/test.js     headless regression suite (npm test)
+scripts/fetch-block.js  OSM -> block asset, or --tile=N -> tileset
 launch.sh           double-clickable launcher
 vendor/             three.js module build (r187)
 shots/              screenshot/perf/debug-log artifacts + examples

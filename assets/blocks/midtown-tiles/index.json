@@ -1,0 +1,3889 @@
+{
+ "schema": 2,
+ "kind": "tileset",
+ "meta": {
+  "source": "openstreetmap",
+  "fetchedAt": "2026-12-07T00:18:16.328Z",
+  "host": "https://overpass-api.de",
+  "origin": {
+   "lat": 40.74844,
+   "lon": -73.98566
+  },
+  "bbox": {
+   "latMin": 40.738534,
+   "lonMin": -73.998685,
+   "latMax": 40.758346,
+   "lonMax": -73.972635
+  },
+  "tolerance": 0.35,
+  "floorHeight": 3,
+  "frame": "equirectangular about origin, 1 unit = 1 m, +X east, -Z north, Y up",
+  "warnings": []
+ },
+ "grid": {
+  "size": 128,
+  "extent": {
+   "minX": -1313.66,
+   "maxX": 1183.26,
+   "minZ": -1193.2,
+   "maxZ": 1242
+  }
+ },
+ "tiles": [
+  {
+   "cx": -1,
+   "cz": -1,
+   "url": "tile_-1_-1.json",
+   "buildings": 15,
+   "bounds": {
+    "minX": -137.05,
+    "maxX": 15.69,
+    "minZ": -140.28,
+    "maxZ": -8.27
+   }
+  },
+  {
+   "cx": -1,
+   "cz": -2,
+   "url": "tile_-1_-2.json",
+   "buildings": 28,
+   "bounds": {
+    "minX": -157.91,
+    "maxX": 12.91,
+    "minZ": -265.9,
+    "maxZ": -105.63
+   }
+  },
+  {
+   "cx": -1,
+   "cz": -3,
+   "url": "tile_-1_-3.json",
+   "buildings": 17,
+   "bounds": {
+    "minX": -150.48,
+    "maxX": 2.87,
+    "minZ": -394.44,
+    "maxZ": -245.35
+   }
+  },
+  {
+   "cx": -1,
+   "cz": -4,
+   "url": "tile_-1_-4.json",
+   "buildings": 16,
+   "bounds": {
+    "minX": -138.56,
+    "maxX": 22.57,
+    "minZ": -535.21,
+    "maxZ": -368.06
+   }
+  },
+  {
+   "cx": -1,
+   "cz": -5,
+   "url": "tile_-1_-5.json",
+   "buildings": 11,
+   "bounds": {
+    "minX": -116.54,
+    "maxX": 2.3,
+    "minZ": -636.19,
+    "maxZ": -512.11
+   }
+  },
+  {
+   "cx": -1,
+   "cz": -6,
+   "url": "tile_-1_-6.json",
+   "buildings": 12,
+   "bounds": {
+    "minX": -135.37,
+    "maxX": 19.02,
+    "minZ": -795.97,
+    "maxZ": -612.99
+   }
+  },
+  {
+   "cx": -1,
+   "cz": -7,
+   "url": "tile_-1_-7.json",
+   "buildings": 4,
+   "bounds": {
+    "minX": -131.28,
+    "maxX": 37.47,
+    "minZ": -886.48,
+    "maxZ": -749.73
+   }
+  },
+  {
+   "cx": -1,
+   "cz": -8,
+   "url": "tile_-1_-8.json",
+   "buildings": 7,
+   "bounds": {
+    "minX": -147.77,
+    "maxX": -23.58,
+    "minZ": -1017.79,
+    "maxZ": -867.72
+   }
+  },
+  {
+   "cx": -1,
+   "cz": -9,
+   "url": "tile_-1_-9.json",
+   "buildings": 3,
+   "bounds": {
+    "minX": -142.42,
+    "maxX": 11.07,
+    "minZ": -1177.66,
+    "maxZ": -1005.21
+   }
+  },
+  {
+   "cx": -1,
+   "cz": 0,
+   "url": "tile_-1_0.json",
+   "buildings": 18,
+   "bounds": {
+    "minX": -145.43,
+    "maxX": 16.92,
+    "minZ": -16.41,
+    "maxZ": 138.98
+   }
+  },
+  {
+   "cx": -1,
+   "cz": 1,
+   "url": "tile_-1_1.json",
+   "buildings": 24,
+   "bounds": {
+    "minX": -133.35,
+    "maxX": -11.38,
+    "minZ": 113.9,
+    "maxZ": 264.59
+   }
+  },
+  {
+   "cx": -1,
+   "cz": 2,
+   "url": "tile_-1_2.json",
+   "buildings": 15,
+   "bounds": {
+    "minX": -149.4,
+    "maxX": 38.21,
+    "minZ": 226.24,
+    "maxZ": 386.97
+   }
+  },
+  {
+   "cx": -1,
+   "cz": 3,
+   "url": "tile_-1_3.json",
+   "buildings": 16,
+   "bounds": {
+    "minX": -142.14,
+    "maxX": 9.41,
+    "minZ": 364.6,
+    "maxZ": 525.98
+   }
+  },
+  {
+   "cx": -1,
+   "cz": 4,
+   "url": "tile_-1_4.json",
+   "buildings": 6,
+   "bounds": {
+    "minX": -138.38,
+    "maxX": -32.04,
+    "minZ": 503.78,
+    "maxZ": 615.2
+   }
+  },
+  {
+   "cx": -1,
+   "cz": 5,
+   "url": "tile_-1_5.json",
+   "buildings": 4,
+   "bounds": {
+    "minX": -101.75,
+    "maxX": 24.81,
+    "minZ": 654.34,
+    "maxZ": 747.33
+   }
+  },
+  {
+   "cx": -1,
+   "cz": 6,
+   "url": "tile_-1_6.json",
+   "buildings": 3,
+   "bounds": {
+    "minX": -178.22,
+    "maxX": 0.41,
+    "minZ": 712.68,
+    "maxZ": 895.39
+   }
+  },
+  {
+   "cx": -1,
+   "cz": 7,
+   "url": "tile_-1_7.json",
+   "buildings": 10,
+   "bounds": {
+    "minX": -142.77,
+    "maxX": 19.76,
+    "minZ": 884.46,
+    "maxZ": 1035.75
+   }
+  },
+  {
+   "cx": -1,
+   "cz": 8,
+   "url": "tile_-1_8.json",
+   "buildings": 11,
+   "bounds": {
+    "minX": -146.14,
+    "maxX": 10.77,
+    "minZ": 1016.2,
+    "maxZ": 1119.31
+   }
+  },
+  {
+   "cx": -10,
+   "cz": -3,
+   "url": "tile_-10_-3.json",
+   "buildings": 1,
+   "bounds": {
+    "minX": -1313.66,
+    "maxX": -1072.26,
+    "minZ": -386.99,
+    "maxZ": -216.45
+   }
+  },
+  {
+   "cx": -2,
+   "cz": -1,
+   "url": "tile_-2_-1.json",
+   "buildings": 12,
+   "bounds": {
+    "minX": -331.65,
+    "maxX": -110.89,
+    "minZ": -273.21,
+    "maxZ": 107.41
+   }
+  },
+  {
+   "cx": -2,
+   "cz": -2,
+   "url": "tile_-2_-2.json",
+   "buildings": 8,
+   "bounds": {
+    "minX": -254.86,
+    "maxX": -154.08,
+    "minZ": -230.73,
+    "maxZ": -128.06
+   }
+  },
+  {
+   "cx": -2,
+   "cz": -3,
+   "url": "tile_-2_-3.json",
+   "buildings": 10,
+   "bounds": {
+    "minX": -286.71,
+    "maxX": -117.82,
+    "minZ": -410.9,
+    "maxZ": -240.04
+   }
+  },
+  {
+   "cx": -2,
+   "cz": -4,
+   "url": "tile_-2_-4.json",
+   "buildings": 11,
+   "bounds": {
+    "minX": -283.98,
+    "maxX": -155.29,
+    "minZ": -521.61,
+    "maxZ": -371.57
+   }
+  },
+  {
+   "cx": -2,
+   "cz": -5,
+   "url": "tile_-2_-5.json",
+   "buildings": 4,
+   "bounds": {
+    "minX": -269.53,
+    "maxX": -140.11,
+    "minZ": -616.6,
+    "maxZ": -492.11
+   }
+  },
+  {
+   "cx": -2,
+   "cz": -6,
+   "url": "tile_-2_-6.json",
+   "buildings": 17,
+   "bounds": {
+    "minX": -263.2,
+    "maxX": -99.26,
+    "minZ": -783.48,
+    "maxZ": -602.79
+   }
+  },
+  {
+   "cx": -2,
+   "cz": -7,
+   "url": "tile_-2_-7.json",
+   "buildings": 10,
+   "bounds": {
+    "minX": -458.32,
+    "maxX": -23.01,
+    "minZ": -1148.98,
+    "maxZ": -594.55
+   }
+  },
+  {
+   "cx": -2,
+   "cz": -8,
+   "url": "tile_-2_-8.json",
+   "buildings": 11,
+   "bounds": {
+    "minX": -290.17,
+    "maxX": -102.55,
+    "minZ": -1042.1,
+    "maxZ": -883.21
+   }
+  },
+  {
+   "cx": -2,
+   "cz": -9,
+   "url": "tile_-2_-9.json",
+   "buildings": 11,
+   "bounds": {
+    "minX": -289.53,
+    "maxX": -112.34,
+    "minZ": -1137.73,
+    "maxZ": -1010.87
+   }
+  },
+  {
+   "cx": -2,
+   "cz": 0,
+   "url": "tile_-2_0.json",
+   "buildings": 15,
+   "bounds": {
+    "minX": -275.3,
+    "maxX": -118.86,
+    "minZ": 5.36,
+    "maxZ": 140.54
+   }
+  },
+  {
+   "cx": -2,
+   "cz": 1,
+   "url": "tile_-2_1.json",
+   "buildings": 14,
+   "bounds": {
+    "minX": -233.08,
+    "maxX": -109.65,
+    "minZ": 118.1,
+    "maxZ": 264.52
+   }
+  },
+  {
+   "cx": -2,
+   "cz": 2,
+   "url": "tile_-2_2.json",
+   "buildings": 17,
+   "bounds": {
+    "minX": -247.54,
+    "maxX": -122,
+    "minZ": 244.52,
+    "maxZ": 401.45
+   }
+  },
+  {
+   "cx": -2,
+   "cz": 3,
+   "url": "tile_-2_3.json",
+   "buildings": 25,
+   "bounds": {
+    "minX": -271.43,
+    "maxX": -118.26,
+    "minZ": 366.95,
+    "maxZ": 520.8
+   }
+  },
+  {
+   "cx": -2,
+   "cz": 4,
+   "url": "tile_-2_4.json",
+   "buildings": 6,
+   "bounds": {
+    "minX": -276.42,
+    "maxX": -110.13,
+    "minZ": 500.88,
+    "maxZ": 585.29
+   }
+  },
+  {
+   "cx": -2,
+   "cz": 6,
+   "url": "tile_-2_6.json",
+   "buildings": 15,
+   "bounds": {
+    "minX": -260.64,
+    "maxX": -126.82,
+    "minZ": 763.44,
+    "maxZ": 915.73
+   }
+  },
+  {
+   "cx": -2,
+   "cz": 7,
+   "url": "tile_-2_7.json",
+   "buildings": 26,
+   "bounds": {
+    "minX": -260.97,
+    "maxX": -121.23,
+    "minZ": 885.09,
+    "maxZ": 1032.51
+   }
+  },
+  {
+   "cx": -2,
+   "cz": 8,
+   "url": "tile_-2_8.json",
+   "buildings": 14,
+   "bounds": {
+    "minX": -257.92,
+    "maxX": -133.1,
+    "minZ": 1006.66,
+    "maxZ": 1133.87
+   }
+  },
+  {
+   "cx": -3,
+   "cz": -1,
+   "url": "tile_-3_-1.json",
+   "buildings": 5,
+   "bounds": {
+    "minX": -400.73,
+    "maxX": -237.5,
+    "minZ": -135.02,
+    "maxZ": 15.39
+   }
+  },
+  {
+   "cx": -3,
+   "cz": -2,
+   "url": "tile_-3_-2.json",
+   "buildings": 15,
+   "bounds": {
+    "minX": -408.74,
+    "maxX": -241.87,
+    "minZ": -242.53,
+    "maxZ": -114.32
+   }
+  },
+  {
+   "cx": -3,
+   "cz": -3,
+   "url": "tile_-3_-3.json",
+   "buildings": 8,
+   "bounds": {
+    "minX": -398.47,
+    "maxX": -194.05,
+    "minZ": -390.18,
+    "maxZ": -190.2
+   }
+  },
+  {
+   "cx": -3,
+   "cz": -4,
+   "url": "tile_-3_-4.json",
+   "buildings": 13,
+   "bounds": {
+    "minX": -415.12,
+    "maxX": -245.96,
+    "minZ": -527.57,
+    "maxZ": -369.17
+   }
+  },
+  {
+   "cx": -3,
+   "cz": -5,
+   "url": "tile_-3_-5.json",
+   "buildings": 14,
+   "bounds": {
+    "minX": -393.56,
+    "maxX": -243.6,
+    "minZ": -665.2,
+    "maxZ": -510.31
+   }
+  },
+  {
+   "cx": -3,
+   "cz": -6,
+   "url": "tile_-3_-6.json",
+   "buildings": 16,
+   "bounds": {
+    "minX": -394.75,
+    "maxX": -240.1,
+    "minZ": -779,
+    "maxZ": -629.94
+   }
+  },
+  {
+   "cx": -3,
+   "cz": -7,
+   "url": "tile_-3_-7.json",
+   "buildings": 4,
+   "bounds": {
+    "minX": -409.04,
+    "maxX": -209.8,
+    "minZ": -925.25,
+    "maxZ": -753.06
+   }
+  },
+  {
+   "cx": -3,
+   "cz": -8,
+   "url": "tile_-3_-8.json",
+   "buildings": 7,
+   "bounds": {
+    "minX": -381.5,
+    "maxX": -251.57,
+    "minZ": -1038.56,
+    "maxZ": -866.36
+   }
+  },
+  {
+   "cx": -3,
+   "cz": -9,
+   "url": "tile_-3_-9.json",
+   "buildings": 11,
+   "bounds": {
+    "minX": -390.92,
+    "maxX": -243.73,
+    "minZ": -1160.9,
+    "maxZ": -1023.71
+   }
+  },
+  {
+   "cx": -3,
+   "cz": 0,
+   "url": "tile_-3_0.json",
+   "buildings": 16,
+   "bounds": {
+    "minX": -393.44,
+    "maxX": -236.32,
+    "minZ": -26.82,
+    "maxZ": 136.62
+   }
+  },
+  {
+   "cx": -3,
+   "cz": 1,
+   "url": "tile_-3_1.json",
+   "buildings": 22,
+   "bounds": {
+    "minX": -406.27,
+    "maxX": -240.96,
+    "minZ": 115.62,
+    "maxZ": 266.9
+   }
+  },
+  {
+   "cx": -3,
+   "cz": 2,
+   "url": "tile_-3_2.json",
+   "buildings": 32,
+   "bounds": {
+    "minX": -403.44,
+    "maxX": -259.74,
+    "minZ": 252.03,
+    "maxZ": 397.27
+   }
+  },
+  {
+   "cx": -3,
+   "cz": 3,
+   "url": "tile_-3_3.json",
+   "buildings": 27,
+   "bounds": {
+    "minX": -392.22,
+    "maxX": -274.19,
+    "minZ": 374.45,
+    "maxZ": 500.14
+   }
+  },
+  {
+   "cx": -3,
+   "cz": 4,
+   "url": "tile_-3_4.json",
+   "buildings": 17,
+   "bounds": {
+    "minX": -396.47,
+    "maxX": -240.64,
+    "minZ": 487.26,
+    "maxZ": 664.55
+   }
+  },
+  {
+   "cx": -3,
+   "cz": 5,
+   "url": "tile_-3_5.json",
+   "buildings": 1,
+   "bounds": {
+    "minX": -401,
+    "maxX": -314.37,
+    "minZ": 649.96,
+    "maxZ": 745.26
+   }
+  },
+  {
+   "cx": -3,
+   "cz": 6,
+   "url": "tile_-3_6.json",
+   "buildings": 14,
+   "bounds": {
+    "minX": -397.12,
+    "maxX": -241.62,
+    "minZ": 757.11,
+    "maxZ": 903.27
+   }
+  },
+  {
+   "cx": -3,
+   "cz": 7,
+   "url": "tile_-3_7.json",
+   "buildings": 26,
+   "bounds": {
+    "minX": -392.33,
+    "maxX": -244.06,
+    "minZ": 886.75,
+    "maxZ": 1041.66
+   }
+  },
+  {
+   "cx": -3,
+   "cz": 8,
+   "url": "tile_-3_8.json",
+   "buildings": 17,
+   "bounds": {
+    "minX": -406.37,
+    "maxX": -243.99,
+    "minZ": 1014.83,
+    "maxZ": 1125.8
+   }
+  },
+  {
+   "cx": -4,
+   "cz": -1,
+   "url": "tile_-4_-1.json",
+   "buildings": 11,
+   "bounds": {
+    "minX": -539.48,
+    "maxX": -380.7,
+    "minZ": -123.1,
+    "maxZ": 9.78
+   }
+  },
+  {
+   "cx": -4,
+   "cz": -2,
+   "url": "tile_-4_-2.json",
+   "buildings": 9,
+   "bounds": {
+    "minX": -516.46,
+    "maxX": -376.8,
+    "minZ": -257.22,
+    "maxZ": -191.82
+   }
+  },
+  {
+   "cx": -4,
+   "cz": -3,
+   "url": "tile_-4_-3.json",
+   "buildings": 15,
+   "bounds": {
+    "minX": -503.06,
+    "maxX": -396.58,
+    "minZ": -383.85,
+    "maxZ": -229.41
+   }
+  },
+  {
+   "cx": -4,
+   "cz": -4,
+   "url": "tile_-4_-4.json",
+   "buildings": 12,
+   "bounds": {
+    "minX": -523.11,
+    "maxX": -374.98,
+    "minZ": -532.78,
+    "maxZ": -373.14
+   }
+  },
+  {
+   "cx": -4,
+   "cz": -5,
+   "url": "tile_-4_-5.json",
+   "buildings": 19,
+   "bounds": {
+    "minX": -523.89,
+    "maxX": -378.82,
+    "minZ": -654.29,
+    "maxZ": -503.9
+   }
+  },
+  {
+   "cx": -4,
+   "cz": -6,
+   "url": "tile_-4_-6.json",
+   "buildings": 17,
+   "bounds": {
+    "minX": -517.21,
+    "maxX": -369.93,
+    "minZ": -778.99,
+    "maxZ": -625.31
+   }
+  },
+  {
+   "cx": -4,
+   "cz": -7,
+   "url": "tile_-4_-7.json",
+   "buildings": 16,
+   "bounds": {
+    "minX": -526.98,
+    "maxX": -381.93,
+    "minZ": -870.15,
+    "maxZ": -766.53
+   }
+  },
+  {
+   "cx": -4,
+   "cz": -8,
+   "url": "tile_-4_-8.json",
+   "buildings": 2,
+   "bounds": {
+    "minX": -652.18,
+    "maxX": -369.32,
+    "minZ": -1044.49,
+    "maxZ": -849.25
+   }
+  },
+  {
+   "cx": -4,
+   "cz": -9,
+   "url": "tile_-4_-9.json",
+   "buildings": 13,
+   "bounds": {
+    "minX": -514.74,
+    "maxX": -404.92,
+    "minZ": -1139.15,
+    "maxZ": -1033.99
+   }
+  },
+  {
+   "cx": -4,
+   "cz": 0,
+   "url": "tile_-4_0.json",
+   "buildings": 16,
+   "bounds": {
+    "minX": -516.13,
+    "maxX": -379.06,
+    "minZ": -12.54,
+    "maxZ": 138.49
+   }
+  },
+  {
+   "cx": -4,
+   "cz": 1,
+   "url": "tile_-4_1.json",
+   "buildings": 28,
+   "bounds": {
+    "minX": -523.83,
+    "maxX": -389.96,
+    "minZ": 121.64,
+    "maxZ": 262.39
+   }
+  },
+  {
+   "cx": -4,
+   "cz": 2,
+   "url": "tile_-4_2.json",
+   "buildings": 27,
+   "bounds": {
+    "minX": -523.87,
+    "maxX": -378.07,
+    "minZ": 245.11,
+    "maxZ": 388.95
+   }
+  },
+  {
+   "cx": -4,
+   "cz": 3,
+   "url": "tile_-4_3.json",
+   "buildings": 13,
+   "bounds": {
+    "minX": -505.97,
+    "maxX": -374.73,
+    "minZ": 352.69,
+    "maxZ": 511.71
+   }
+  },
+  {
+   "cx": -4,
+   "cz": 4,
+   "url": "tile_-4_4.json",
+   "buildings": 19,
+   "bounds": {
+    "minX": -518,
+    "maxX": -375.62,
+    "minZ": 502.86,
+    "maxZ": 658.43
+   }
+  },
+  {
+   "cx": -4,
+   "cz": 5,
+   "url": "tile_-4_5.json",
+   "buildings": 21,
+   "bounds": {
+    "minX": -524.1,
+    "maxX": -378.73,
+    "minZ": 613.51,
+    "maxZ": 794.8
+   }
+  },
+  {
+   "cx": -4,
+   "cz": 6,
+   "url": "tile_-4_6.json",
+   "buildings": 16,
+   "bounds": {
+    "minX": -520.84,
+    "maxX": -371.43,
+    "minZ": 768.55,
+    "maxZ": 912.38
+   }
+  },
+  {
+   "cx": -4,
+   "cz": 7,
+   "url": "tile_-4_7.json",
+   "buildings": 14,
+   "bounds": {
+    "minX": -528.52,
+    "maxX": -377.39,
+    "minZ": 887.21,
+    "maxZ": 1034.67
+   }
+  },
+  {
+   "cx": -4,
+   "cz": 8,
+   "url": "tile_-4_8.json",
+   "buildings": 8,
+   "bounds": {
+    "minX": -500.98,
+    "maxX": -365.43,
+    "minZ": 1019.93,
+    "maxZ": 1143.13
+   }
+  },
+  {
+   "cx": -5,
+   "cz": -1,
+   "url": "tile_-5_-1.json",
+   "buildings": 10,
+   "bounds": {
+    "minX": -646.69,
+    "maxX": -520.44,
+    "minZ": -114.49,
+    "maxZ": 6.32
+   }
+  },
+  {
+   "cx": -5,
+   "cz": -2,
+   "url": "tile_-5_-2.json",
+   "buildings": 4,
+   "bounds": {
+    "minX": -612.66,
+    "maxX": -479.65,
+    "minZ": -240.5,
+    "maxZ": -88.67
+   }
+  },
+  {
+   "cx": -5,
+   "cz": -3,
+   "url": "tile_-5_-3.json",
+   "buildings": 6,
+   "bounds": {
+    "minX": -646.57,
+    "maxX": -482.75,
+    "minZ": -415.62,
+    "maxZ": -249.42
+   }
+  },
+  {
+   "cx": -5,
+   "cz": -4,
+   "url": "tile_-5_-4.json",
+   "buildings": 17,
+   "bounds": {
+    "minX": -622.98,
+    "maxX": -497.06,
+    "minZ": -536.49,
+    "maxZ": -380.54
+   }
+  },
+  {
+   "cx": -5,
+   "cz": -5,
+   "url": "tile_-5_-5.json",
+   "buildings": 9,
+   "bounds": {
+    "minX": -661.51,
+    "maxX": -492.86,
+    "minZ": -652.74,
+    "maxZ": -506.21
+   }
+  },
+  {
+   "cx": -5,
+   "cz": -6,
+   "url": "tile_-5_-6.json",
+   "buildings": 16,
+   "bounds": {
+    "minX": -703.7,
+    "maxX": -498.48,
+    "minZ": -786.56,
+    "maxZ": -626.58
+   }
+  },
+  {
+   "cx": -5,
+   "cz": -7,
+   "url": "tile_-5_-7.json",
+   "buildings": 22,
+   "bounds": {
+    "minX": -651.52,
+    "maxX": -500.1,
+    "minZ": -906.92,
+    "maxZ": -755.69
+   }
+  },
+  {
+   "cx": -5,
+   "cz": -8,
+   "url": "tile_-5_-8.json",
+   "buildings": 4,
+   "bounds": {
+    "minX": -646.69,
+    "maxX": -543.64,
+    "minZ": -1040.92,
+    "maxZ": -880.87
+   }
+  },
+  {
+   "cx": -5,
+   "cz": -9,
+   "url": "tile_-5_-9.json",
+   "buildings": 13,
+   "bounds": {
+    "minX": -658.64,
+    "maxX": -485.27,
+    "minZ": -1155.19,
+    "maxZ": -991.86
+   }
+  },
+  {
+   "cx": -5,
+   "cz": 0,
+   "url": "tile_-5_0.json",
+   "buildings": 19,
+   "bounds": {
+    "minX": -653.12,
+    "maxX": -495.39,
+    "minZ": -20.56,
+    "maxZ": 147.6
+   }
+  },
+  {
+   "cx": -5,
+   "cz": 1,
+   "url": "tile_-5_1.json",
+   "buildings": 28,
+   "bounds": {
+    "minX": -658.63,
+    "maxX": -493.62,
+    "minZ": 110.75,
+    "maxZ": 268.21
+   }
+  },
+  {
+   "cx": -5,
+   "cz": 2,
+   "url": "tile_-5_2.json",
+   "buildings": 21,
+   "bounds": {
+    "minX": -643.79,
+    "maxX": -508.27,
+    "minZ": 245.47,
+    "maxZ": 390.13
+   }
+  },
+  {
+   "cx": -5,
+   "cz": 3,
+   "url": "tile_-5_3.json",
+   "buildings": 25,
+   "bounds": {
+    "minX": -657.76,
+    "maxX": -504.96,
+    "minZ": 366.64,
+    "maxZ": 526.37
+   }
+  },
+  {
+   "cx": -5,
+   "cz": 4,
+   "url": "tile_-5_4.json",
+   "buildings": 11,
+   "bounds": {
+    "minX": -644.39,
+    "maxX": -488.64,
+    "minZ": 488.13,
+    "maxZ": 647.27
+   }
+  },
+  {
+   "cx": -5,
+   "cz": 5,
+   "url": "tile_-5_5.json",
+   "buildings": 19,
+   "bounds": {
+    "minX": -653.42,
+    "maxX": -495.29,
+    "minZ": 635.88,
+    "maxZ": 781.26
+   }
+  },
+  {
+   "cx": -5,
+   "cz": 6,
+   "url": "tile_-5_6.json",
+   "buildings": 27,
+   "bounds": {
+    "minX": -660.78,
+    "maxX": -495.25,
+    "minZ": 752.47,
+    "maxZ": 905.5
+   }
+  },
+  {
+   "cx": -5,
+   "cz": 7,
+   "url": "tile_-5_7.json",
+   "buildings": 28,
+   "bounds": {
+    "minX": -650.14,
+    "maxX": -487.53,
+    "minZ": 882.56,
+    "maxZ": 1038.62
+   }
+  },
+  {
+   "cx": -5,
+   "cz": 8,
+   "url": "tile_-5_8.json",
+   "buildings": 20,
+   "bounds": {
+    "minX": -652.02,
+    "maxX": -500.16,
+    "minZ": 1016.23,
+    "maxZ": 1139.36
+   }
+  },
+  {
+   "cx": -6,
+   "cz": -1,
+   "url": "tile_-6_-1.json",
+   "buildings": 24,
+   "bounds": {
+    "minX": -779.8,
+    "maxX": -616,
+    "minZ": -131.05,
+    "maxZ": 10.97
+   }
+  },
+  {
+   "cx": -6,
+   "cz": -2,
+   "url": "tile_-6_-2.json",
+   "buildings": 12,
+   "bounds": {
+    "minX": -781.58,
+    "maxX": -585.46,
+    "minZ": -302.53,
+    "maxZ": -108.92
+   }
+  },
+  {
+   "cx": -6,
+   "cz": -3,
+   "url": "tile_-6_-3.json",
+   "buildings": 3,
+   "bounds": {
+    "minX": -687.11,
+    "maxX": -643.34,
+    "minZ": -389.46,
+    "maxZ": -298.64
+   }
+  },
+  {
+   "cx": -6,
+   "cz": -4,
+   "url": "tile_-6_-4.json",
+   "buildings": 5,
+   "bounds": {
+    "minX": -802.36,
+    "maxX": -635.76,
+    "minZ": -534.12,
+    "maxZ": -358.32
+   }
+  },
+  {
+   "cx": -6,
+   "cz": -5,
+   "url": "tile_-6_-5.json",
+   "buildings": 21,
+   "bounds": {
+    "minX": -772.67,
+    "maxX": -622.53,
+    "minZ": -648.35,
+    "maxZ": -481.65
+   }
+  },
+  {
+   "cx": -6,
+   "cz": -6,
+   "url": "tile_-6_-6.json",
+   "buildings": 23,
+   "bounds": {
+    "minX": -780.01,
+    "maxX": -632.91,
+    "minZ": -780.21,
+    "maxZ": -622.1
+   }
+  },
+  {
+   "cx": -6,
+   "cz": -7,
+   "url": "tile_-6_-7.json",
+   "buildings": 28,
+   "bounds": {
+    "minX": -773.04,
+    "maxX": -625.8,
+    "minZ": -912.2,
+    "maxZ": -754.08
+   }
+  },
+  {
+   "cx": -6,
+   "cz": -8,
+   "url": "tile_-6_-8.json",
+   "buildings": 42,
+   "bounds": {
+    "minX": -776.64,
+    "maxX": -632.09,
+    "minZ": -1024.79,
+    "maxZ": -890.18
+   }
+  },
+  {
+   "cx": -6,
+   "cz": -9,
+   "url": "tile_-6_-9.json",
+   "buildings": 2,
+   "bounds": {
+    "minX": -718.83,
+    "maxX": -644.84,
+    "minZ": -1150.96,
+    "maxZ": -1077.07
+   }
+  },
+  {
+   "cx": -6,
+   "cz": 0,
+   "url": "tile_-6_0.json",
+   "buildings": 17,
+   "bounds": {
+    "minX": -812.79,
+    "maxX": -630.25,
+    "minZ": -15.21,
+    "maxZ": 173.37
+   }
+  },
+  {
+   "cx": -6,
+   "cz": 1,
+   "url": "tile_-6_1.json",
+   "buildings": 10,
+   "bounds": {
+    "minX": -777.52,
+    "maxX": -629.3,
+    "minZ": 100.61,
+    "maxZ": 267.21
+   }
+  },
+  {
+   "cx": -6,
+   "cz": 2,
+   "url": "tile_-6_2.json",
+   "buildings": 19,
+   "bounds": {
+    "minX": -766.26,
+    "maxX": -617.74,
+    "minZ": 246.57,
+    "maxZ": 397.89
+   }
+  },
+  {
+   "cx": -6,
+   "cz": 3,
+   "url": "tile_-6_3.json",
+   "buildings": 27,
+   "bounds": {
+    "minX": -776.38,
+    "maxX": -628.44,
+    "minZ": 373.12,
+    "maxZ": 520.29
+   }
+  },
+  {
+   "cx": -6,
+   "cz": 4,
+   "url": "tile_-6_4.json",
+   "buildings": 17,
+   "bounds": {
+    "minX": -786.28,
+    "maxX": -626.97,
+    "minZ": 488.19,
+    "maxZ": 673.8
+   }
+  },
+  {
+   "cx": -6,
+   "cz": 5,
+   "url": "tile_-6_5.json",
+   "buildings": 8,
+   "bounds": {
+    "minX": -781.5,
+    "maxX": -628.29,
+    "minZ": 637.68,
+    "maxZ": 771.07
+   }
+  },
+  {
+   "cx": -6,
+   "cz": 6,
+   "url": "tile_-6_6.json",
+   "buildings": 14,
+   "bounds": {
+    "minX": -768.54,
+    "maxX": -629.36,
+    "minZ": 747.68,
+    "maxZ": 910.82
+   }
+  },
+  {
+   "cx": -6,
+   "cz": 7,
+   "url": "tile_-6_7.json",
+   "buildings": 8,
+   "bounds": {
+    "minX": -774.63,
+    "maxX": -631.18,
+    "minZ": 887.53,
+    "maxZ": 1023.46
+   }
+  },
+  {
+   "cx": -6,
+   "cz": 8,
+   "url": "tile_-6_8.json",
+   "buildings": 21,
+   "bounds": {
+    "minX": -787.31,
+    "maxX": -633.05,
+    "minZ": 995.5,
+    "maxZ": 1140.72
+   }
+  },
+  {
+   "cx": -7,
+   "cz": -1,
+   "url": "tile_-7_-1.json",
+   "buildings": 24,
+   "bounds": {
+    "minX": -902.33,
+    "maxX": -759.76,
+    "minZ": -129.18,
+    "maxZ": 12.64
+   }
+  },
+  {
+   "cx": -7,
+   "cz": -2,
+   "url": "tile_-7_-2.json",
+   "buildings": 25,
+   "bounds": {
+    "minX": -914.74,
+    "maxX": -763.08,
+    "minZ": -263.49,
+    "maxZ": -118.92
+   }
+  },
+  {
+   "cx": -7,
+   "cz": -3,
+   "url": "tile_-7_-3.json",
+   "buildings": 1,
+   "bounds": {
+    "minX": -991.57,
+    "maxX": -735.7,
+    "minZ": -448.82,
+    "maxZ": -237.35
+   }
+  },
+  {
+   "cx": -7,
+   "cz": -4,
+   "url": "tile_-7_-4.json",
+   "buildings": 4,
+   "bounds": {
+    "minX": -908.67,
+    "maxX": -782.84,
+    "minZ": -519.54,
+    "maxZ": -410.42
+   }
+  },
+  {
+   "cx": -7,
+   "cz": -5,
+   "url": "tile_-7_-5.json",
+   "buildings": 12,
+   "bounds": {
+    "minX": -878.1,
+    "maxX": -743.64,
+    "minZ": -649.13,
+    "maxZ": -497.14
+   }
+  },
+  {
+   "cx": -7,
+   "cz": -6,
+   "url": "tile_-7_-6.json",
+   "buildings": 23,
+   "bounds": {
+    "minX": -898.2,
+    "maxX": -753.47,
+    "minZ": -778.24,
+    "maxZ": -624.32
+   }
+  },
+  {
+   "cx": -7,
+   "cz": -7,
+   "url": "tile_-7_-7.json",
+   "buildings": 6,
+   "bounds": {
+    "minX": -908.13,
+    "maxX": -761.43,
+    "minZ": -898.94,
+    "maxZ": -777.39
+   }
+  },
+  {
+   "cx": -7,
+   "cz": -9,
+   "url": "tile_-7_-9.json",
+   "buildings": 4,
+   "bounds": {
+    "minX": -890.67,
+    "maxX": -761.06,
+    "minZ": -1153.42,
+    "maxZ": -1055.73
+   }
+  },
+  {
+   "cx": -7,
+   "cz": 0,
+   "url": "tile_-7_0.json",
+   "buildings": 5,
+   "bounds": {
+    "minX": -906.04,
+    "maxX": -763.99,
+    "minZ": -29.42,
+    "maxZ": 141.3
+   }
+  },
+  {
+   "cx": -7,
+   "cz": 1,
+   "url": "tile_-7_1.json",
+   "buildings": 19,
+   "bounds": {
+    "minX": -912.84,
+    "maxX": -759.23,
+    "minZ": 116.15,
+    "maxZ": 279.54
+   }
+  },
+  {
+   "cx": -7,
+   "cz": 2,
+   "url": "tile_-7_2.json",
+   "buildings": 10,
+   "bounds": {
+    "minX": -917.87,
+    "maxX": -744.13,
+    "minZ": 249.89,
+    "maxZ": 402.49
+   }
+  },
+  {
+   "cx": -7,
+   "cz": 3,
+   "url": "tile_-7_3.json",
+   "buildings": 20,
+   "bounds": {
+    "minX": -905.52,
+    "maxX": -753.38,
+    "minZ": 380.46,
+    "maxZ": 521.05
+   }
+  },
+  {
+   "cx": -7,
+   "cz": 4,
+   "url": "tile_-7_4.json",
+   "buildings": 29,
+   "bounds": {
+    "minX": -908.77,
+    "maxX": -757.33,
+    "minZ": 503.21,
+    "maxZ": 656.34
+   }
+  },
+  {
+   "cx": -7,
+   "cz": 5,
+   "url": "tile_-7_5.json",
+   "buildings": 20,
+   "bounds": {
+    "minX": -903.97,
+    "maxX": -742.01,
+    "minZ": 625.37,
+    "maxZ": 784.29
+   }
+  },
+  {
+   "cx": -7,
+   "cz": 6,
+   "url": "tile_-7_6.json",
+   "buildings": 14,
+   "bounds": {
+    "minX": -911.91,
+    "maxX": -736.38,
+    "minZ": 756.43,
+    "maxZ": 915.28
+   }
+  },
+  {
+   "cx": -7,
+   "cz": 7,
+   "url": "tile_-7_7.json",
+   "buildings": 18,
+   "bounds": {
+    "minX": -901.89,
+    "maxX": -759.99,
+    "minZ": 866.65,
+    "maxZ": 1037.04
+   }
+  },
+  {
+   "cx": -7,
+   "cz": 8,
+   "url": "tile_-7_8.json",
+   "buildings": 15,
+   "bounds": {
+    "minX": -898.12,
+    "maxX": -752.79,
+    "minZ": 1023.28,
+    "maxZ": 1139.43
+   }
+  },
+  {
+   "cx": -8,
+   "cz": -1,
+   "url": "tile_-8_-1.json",
+   "buildings": 5,
+   "bounds": {
+    "minX": -1029.31,
+    "maxX": -884.18,
+    "minZ": -134.75,
+    "maxZ": -34.85
+   }
+  },
+  {
+   "cx": -8,
+   "cz": -2,
+   "url": "tile_-8_-2.json",
+   "buildings": 36,
+   "bounds": {
+    "minX": -1029.61,
+    "maxX": -886.23,
+    "minZ": -263.47,
+    "maxZ": -121.08
+   }
+  },
+  {
+   "cx": -8,
+   "cz": -3,
+   "url": "tile_-8_-3.json",
+   "buildings": 9,
+   "bounds": {
+    "minX": -1035.84,
+    "maxX": -900.33,
+    "minZ": -342.46,
+    "maxZ": -242.68
+   }
+  },
+  {
+   "cx": -8,
+   "cz": -4,
+   "url": "tile_-8_-4.json",
+   "buildings": 5,
+   "bounds": {
+    "minX": -1052.76,
+    "maxX": -879.89,
+    "minZ": -527.92,
+    "maxZ": -443.32
+   }
+  },
+  {
+   "cx": -8,
+   "cz": -5,
+   "url": "tile_-8_-5.json",
+   "buildings": 10,
+   "bounds": {
+    "minX": -1030.42,
+    "maxX": -875.64,
+    "minZ": -652.41,
+    "maxZ": -502.65
+   }
+  },
+  {
+   "cx": -8,
+   "cz": -6,
+   "url": "tile_-8_-6.json",
+   "buildings": 12,
+   "bounds": {
+    "minX": -1042.5,
+    "maxX": -885.28,
+    "minZ": -780.19,
+    "maxZ": -629.26
+   }
+  },
+  {
+   "cx": -8,
+   "cz": -7,
+   "url": "tile_-8_-7.json",
+   "buildings": 25,
+   "bounds": {
+    "minX": -1030.6,
+    "maxX": -893.18,
+    "minZ": -893.96,
+    "maxZ": -758.03
+   }
+  },
+  {
+   "cx": -8,
+   "cz": -8,
+   "url": "tile_-8_-8.json",
+   "buildings": 8,
+   "bounds": {
+    "minX": -1032.4,
+    "maxX": -893.97,
+    "minZ": -1059.54,
+    "maxZ": -872.12
+   }
+  },
+  {
+   "cx": -8,
+   "cz": 0,
+   "url": "tile_-8_0.json",
+   "buildings": 5,
+   "bounds": {
+    "minX": -979.7,
+    "maxX": -889.82,
+    "minZ": -12.16,
+    "maxZ": 133.55
+   }
+  },
+  {
+   "cx": -8,
+   "cz": 1,
+   "url": "tile_-8_1.json",
+   "buildings": 19,
+   "bounds": {
+    "minX": -1037.34,
+    "maxX": -882.48,
+    "minZ": 118.56,
+    "maxZ": 270.69
+   }
+  },
+  {
+   "cx": -8,
+   "cz": 2,
+   "url": "tile_-8_2.json",
+   "buildings": 25,
+   "bounds": {
+    "minX": -1030.65,
+    "maxX": -862.03,
+    "minZ": 246.37,
+    "maxZ": 398.48
+   }
+  },
+  {
+   "cx": -8,
+   "cz": 3,
+   "url": "tile_-8_3.json",
+   "buildings": 21,
+   "bounds": {
+    "minX": -1030.17,
+    "maxX": -889.92,
+    "minZ": 373.78,
+    "maxZ": 520.1
+   }
+  },
+  {
+   "cx": -8,
+   "cz": 4,
+   "url": "tile_-8_4.json",
+   "buildings": 42,
+   "bounds": {
+    "minX": -1031.58,
+    "maxX": -892.26,
+    "minZ": 503.46,
+    "maxZ": 649.47
+   }
+  },
+  {
+   "cx": -8,
+   "cz": 5,
+   "url": "tile_-8_5.json",
+   "buildings": 23,
+   "bounds": {
+    "minX": -1027.78,
+    "maxX": -884.97,
+    "minZ": 630.99,
+    "maxZ": 775.97
+   }
+  },
+  {
+   "cx": -8,
+   "cz": 6,
+   "url": "tile_-8_6.json",
+   "buildings": 18,
+   "bounds": {
+    "minX": -1033.17,
+    "maxX": -880.48,
+    "minZ": 753.6,
+    "maxZ": 922.42
+   }
+  },
+  {
+   "cx": -8,
+   "cz": 7,
+   "url": "tile_-8_7.json",
+   "buildings": 30,
+   "bounds": {
+    "minX": -1032.82,
+    "maxX": -880.31,
+    "minZ": 882.67,
+    "maxZ": 1037.96
+   }
+  },
+  {
+   "cx": -8,
+   "cz": 8,
+   "url": "tile_-8_8.json",
+   "buildings": 26,
+   "bounds": {
+    "minX": -1037.07,
+    "maxX": -880.69,
+    "minZ": 1012.02,
+    "maxZ": 1147.3
+   }
+  },
+  {
+   "cx": -9,
+   "cz": -1,
+   "url": "tile_-9_-1.json",
+   "buildings": 3,
+   "bounds": {
+    "minX": -1127.3,
+    "maxX": -1010,
+    "minZ": -108.17,
+    "maxZ": -7.38
+   }
+  },
+  {
+   "cx": -9,
+   "cz": -2,
+   "url": "tile_-9_-2.json",
+   "buildings": 12,
+   "bounds": {
+    "minX": -1096.72,
+    "maxX": -1020.16,
+    "minZ": -248.62,
+    "maxZ": -131.46
+   }
+  },
+  {
+   "cx": -9,
+   "cz": -3,
+   "url": "tile_-9_-3.json",
+   "buildings": 3,
+   "bounds": {
+    "minX": -1158.49,
+    "maxX": -1033.91,
+    "minZ": -399.34,
+    "maxZ": -318.09
+   }
+  },
+  {
+   "cx": -9,
+   "cz": -4,
+   "url": "tile_-9_-4.json",
+   "buildings": 3,
+   "bounds": {
+    "minX": -1147.11,
+    "maxX": -1014.06,
+    "minZ": -474.18,
+    "maxZ": -366.48
+   }
+  },
+  {
+   "cx": -9,
+   "cz": -5,
+   "url": "tile_-9_-5.json",
+   "buildings": 6,
+   "bounds": {
+    "minX": -1161.47,
+    "maxX": -1003.96,
+    "minZ": -660.79,
+    "maxZ": -490.06
+   }
+  },
+  {
+   "cx": -9,
+   "cz": -6,
+   "url": "tile_-9_-6.json",
+   "buildings": 13,
+   "bounds": {
+    "minX": -1118.39,
+    "maxX": -1027.92,
+    "minZ": -764.52,
+    "maxZ": -661.81
+   }
+  },
+  {
+   "cx": -9,
+   "cz": -7,
+   "url": "tile_-9_-7.json",
+   "buildings": 6,
+   "bounds": {
+    "minX": -1144.06,
+    "maxX": -1017.8,
+    "minZ": -914.99,
+    "maxZ": -767.68
+   }
+  },
+  {
+   "cx": -9,
+   "cz": -8,
+   "url": "tile_-9_-8.json",
+   "buildings": 6,
+   "bounds": {
+    "minX": -1128.05,
+    "maxX": -1005.92,
+    "minZ": -1044.73,
+    "maxZ": -888.85
+   }
+  },
+  {
+   "cx": -9,
+   "cz": -9,
+   "url": "tile_-9_-9.json",
+   "buildings": 3,
+   "bounds": {
+    "minX": -1138.95,
+    "maxX": -1016.79,
+    "minZ": -1104.03,
+    "maxZ": -1018.3
+   }
+  },
+  {
+   "cx": -9,
+   "cz": 0,
+   "url": "tile_-9_0.json",
+   "buildings": 2,
+   "bounds": {
+    "minX": -1124.69,
+    "maxX": -1044.49,
+    "minZ": 103.05,
+    "maxZ": 139.23
+   }
+  },
+  {
+   "cx": -9,
+   "cz": 1,
+   "url": "tile_-9_1.json",
+   "buildings": 3,
+   "bounds": {
+    "minX": -1133.76,
+    "maxX": -1033.95,
+    "minZ": 120.25,
+    "maxZ": 252.8
+   }
+  },
+  {
+   "cx": -9,
+   "cz": 2,
+   "url": "tile_-9_2.json",
+   "buildings": 4,
+   "bounds": {
+    "minX": -1120.02,
+    "maxX": -1006.83,
+    "minZ": 278.22,
+    "maxZ": 384.26
+   }
+  },
+  {
+   "cx": -9,
+   "cz": 3,
+   "url": "tile_-9_3.json",
+   "buildings": 30,
+   "bounds": {
+    "minX": -1122.23,
+    "maxX": -1015.45,
+    "minZ": 375.39,
+    "maxZ": 524.93
+   }
+  },
+  {
+   "cx": -9,
+   "cz": 4,
+   "url": "tile_-9_4.json",
+   "buildings": 35,
+   "bounds": {
+    "minX": -1116.75,
+    "maxX": -1015.7,
+    "minZ": 501.93,
+    "maxZ": 651.99
+   }
+  },
+  {
+   "cx": -9,
+   "cz": 5,
+   "url": "tile_-9_5.json",
+   "buildings": 22,
+   "bounds": {
+    "minX": -1156.67,
+    "maxX": -1012.52,
+    "minZ": 630.85,
+    "maxZ": 778.83
+   }
+  },
+  {
+   "cx": -9,
+   "cz": 6,
+   "url": "tile_-9_6.json",
+   "buildings": 11,
+   "bounds": {
+    "minX": -1131.87,
+    "maxX": -1011.3,
+    "minZ": 742.93,
+    "maxZ": 913.67
+   }
+  },
+  {
+   "cx": -9,
+   "cz": 7,
+   "url": "tile_-9_7.json",
+   "buildings": 13,
+   "bounds": {
+    "minX": -1130.12,
+    "maxX": -1014.99,
+    "minZ": 900.57,
+    "maxZ": 1042.71
+   }
+  },
+  {
+   "cx": -9,
+   "cz": 8,
+   "url": "tile_-9_8.json",
+   "buildings": 16,
+   "bounds": {
+    "minX": -1109.61,
+    "maxX": -1021.82,
+    "minZ": 1015.36,
+    "maxZ": 1117.06
+   }
+  },
+  {
+   "cx": 0,
+   "cz": -1,
+   "url": "tile_0_-1.json",
+   "buildings": 9,
+   "bounds": {
+    "minX": -71.04,
+    "maxX": 139.36,
+    "minZ": -141.04,
+    "maxZ": 57.13
+   }
+  },
+  {
+   "cx": 0,
+   "cz": -2,
+   "url": "tile_0_-2.json",
+   "buildings": 30,
+   "bounds": {
+    "minX": -2.71,
+    "maxX": 153.56,
+    "minZ": -269.29,
+    "maxZ": -119.01
+   }
+  },
+  {
+   "cx": 0,
+   "cz": -3,
+   "url": "tile_0_-3.json",
+   "buildings": 28,
+   "bounds": {
+    "minX": -16.81,
+    "maxX": 135.51,
+    "minZ": -394.32,
+    "maxZ": -241.43
+   }
+  },
+  {
+   "cx": 0,
+   "cz": -4,
+   "url": "tile_0_-4.json",
+   "buildings": 31,
+   "bounds": {
+    "minX": -6.39,
+    "maxX": 137.8,
+    "minZ": -525.97,
+    "maxZ": -370.67
+   }
+  },
+  {
+   "cx": 0,
+   "cz": -5,
+   "url": "tile_0_-5.json",
+   "buildings": 9,
+   "bounds": {
+    "minX": -21.39,
+    "maxX": 120.61,
+    "minZ": -665.33,
+    "maxZ": -495.47
+   }
+  },
+  {
+   "cx": 0,
+   "cz": -6,
+   "url": "tile_0_-6.json",
+   "buildings": 3,
+   "bounds": {
+    "minX": -24.9,
+    "maxX": 107.13,
+    "minZ": -756.82,
+    "maxZ": -653.29
+   }
+  },
+  {
+   "cx": 0,
+   "cz": -7,
+   "url": "tile_0_-7.json",
+   "buildings": 7,
+   "bounds": {
+    "minX": 7.57,
+    "maxX": 151.87,
+    "minZ": -912.88,
+    "maxZ": -731.99
+   }
+  },
+  {
+   "cx": 0,
+   "cz": -8,
+   "url": "tile_0_-8.json",
+   "buildings": 14,
+   "bounds": {
+    "minX": -26.55,
+    "maxX": 134.14,
+    "minZ": -1041.42,
+    "maxZ": -869.44
+   }
+  },
+  {
+   "cx": 0,
+   "cz": -9,
+   "url": "tile_0_-9.json",
+   "buildings": 8,
+   "bounds": {
+    "minX": 27.45,
+    "maxX": 135.3,
+    "minZ": -1128.17,
+    "maxZ": -1007.66
+   }
+  },
+  {
+   "cx": 0,
+   "cz": 0,
+   "url": "tile_0_0.json",
+   "buildings": 8,
+   "bounds": {
+    "minX": -9.86,
+    "maxX": 142.26,
+    "minZ": 21.18,
+    "maxZ": 145.24
+   }
+  },
+  {
+   "cx": 0,
+   "cz": 1,
+   "url": "tile_0_1.json",
+   "buildings": 21,
+   "bounds": {
+    "minX": -7.88,
+    "maxX": 133.7,
+    "minZ": 115.89,
+    "maxZ": 271.81
+   }
+  },
+  {
+   "cx": 0,
+   "cz": 2,
+   "url": "tile_0_2.json",
+   "buildings": 19,
+   "bounds": {
+    "minX": -6.91,
+    "maxX": 140.91,
+    "minZ": 255.87,
+    "maxZ": 392.23
+   }
+  },
+  {
+   "cx": 0,
+   "cz": 3,
+   "url": "tile_0_3.json",
+   "buildings": 16,
+   "bounds": {
+    "minX": -13.68,
+    "maxX": 130.89,
+    "minZ": 368.24,
+    "maxZ": 525.36
+   }
+  },
+  {
+   "cx": 0,
+   "cz": 4,
+   "url": "tile_0_4.json",
+   "buildings": 8,
+   "bounds": {
+    "minX": -62.99,
+    "maxX": 138.47,
+    "minZ": 501.54,
+    "maxZ": 688.64
+   }
+  },
+  {
+   "cx": 0,
+   "cz": 5,
+   "url": "tile_0_5.json",
+   "buildings": 10,
+   "bounds": {
+    "minX": -25.62,
+    "maxX": 147.79,
+    "minZ": 651.97,
+    "maxZ": 786.54
+   }
+  },
+  {
+   "cx": 0,
+   "cz": 6,
+   "url": "tile_0_6.json",
+   "buildings": 19,
+   "bounds": {
+    "minX": -25.85,
+    "maxX": 178.56,
+    "minZ": 739.36,
+    "maxZ": 901.48
+   }
+  },
+  {
+   "cx": 0,
+   "cz": 7,
+   "url": "tile_0_7.json",
+   "buildings": 17,
+   "bounds": {
+    "minX": -9.62,
+    "maxX": 136.97,
+    "minZ": 881.41,
+    "maxZ": 1041.87
+   }
+  },
+  {
+   "cx": 0,
+   "cz": 8,
+   "url": "tile_0_8.json",
+   "buildings": 10,
+   "bounds": {
+    "minX": -19.32,
+    "maxX": 136.11,
+    "minZ": 1011.22,
+    "maxZ": 1126.22
+   }
+  },
+  {
+   "cx": 1,
+   "cz": -1,
+   "url": "tile_1_-1.json",
+   "buildings": 16,
+   "bounds": {
+    "minX": 112.41,
+    "maxX": 292.06,
+    "minZ": -140.53,
+    "maxZ": 40.79
+   }
+  },
+  {
+   "cx": 1,
+   "cz": -2,
+   "url": "tile_1_-2.json",
+   "buildings": 9,
+   "bounds": {
+    "minX": 116.42,
+    "maxX": 272.11,
+    "minZ": -244.44,
+    "maxZ": -118.36
+   }
+  },
+  {
+   "cx": 1,
+   "cz": -3,
+   "url": "tile_1_-3.json",
+   "buildings": 18,
+   "bounds": {
+    "minX": 118.23,
+    "maxX": 268.53,
+    "minZ": -399.1,
+    "maxZ": -227.69
+   }
+  },
+  {
+   "cx": 1,
+   "cz": -4,
+   "url": "tile_1_-4.json",
+   "buildings": 21,
+   "bounds": {
+    "minX": 116.22,
+    "maxX": 267.32,
+    "minZ": -513.56,
+    "maxZ": -372.98
+   }
+  },
+  {
+   "cx": 1,
+   "cz": -5,
+   "url": "tile_1_-5.json",
+   "buildings": 2,
+   "bounds": {
+    "minX": 215.64,
+    "maxX": 246.94,
+    "minZ": -553.32,
+    "maxZ": -507.89
+   }
+  },
+  {
+   "cx": 1,
+   "cz": -6,
+   "url": "tile_1_-6.json",
+   "buildings": 5,
+   "bounds": {
+    "minX": 134.24,
+    "maxX": 294.31,
+    "minZ": -762.04,
+    "maxZ": -653.2
+   }
+  },
+  {
+   "cx": 1,
+   "cz": -7,
+   "url": "tile_1_-7.json",
+   "buildings": 4,
+   "bounds": {
+    "minX": 110.87,
+    "maxX": 283.76,
+    "minZ": -890.89,
+    "maxZ": -750.57
+   }
+  },
+  {
+   "cx": 1,
+   "cz": -8,
+   "url": "tile_1_-8.json",
+   "buildings": 13,
+   "bounds": {
+    "minX": 109.09,
+    "maxX": 268.45,
+    "minZ": -1044.33,
+    "maxZ": -884.25
+   }
+  },
+  {
+   "cx": 1,
+   "cz": -9,
+   "url": "tile_1_-9.json",
+   "buildings": 17,
+   "bounds": {
+    "minX": 119.49,
+    "maxX": 257.49,
+    "minZ": -1135.99,
+    "maxZ": -1018.09
+   }
+  },
+  {
+   "cx": 1,
+   "cz": 0,
+   "url": "tile_1_0.json",
+   "buildings": 8,
+   "bounds": {
+    "minX": 122.74,
+    "maxX": 254.48,
+    "minZ": -11.17,
+    "maxZ": 135.17
+   }
+  },
+  {
+   "cx": 1,
+   "cz": 1,
+   "url": "tile_1_1.json",
+   "buildings": 15,
+   "bounds": {
+    "minX": 118.02,
+    "maxX": 271.81,
+    "minZ": 93.96,
+    "maxZ": 276.81
+   }
+  },
+  {
+   "cx": 1,
+   "cz": 2,
+   "url": "tile_1_2.json",
+   "buildings": 22,
+   "bounds": {
+    "minX": 126.59,
+    "maxX": 268.14,
+    "minZ": 244.41,
+    "maxZ": 399.34
+   }
+  },
+  {
+   "cx": 1,
+   "cz": 3,
+   "url": "tile_1_3.json",
+   "buildings": 25,
+   "bounds": {
+    "minX": 105.27,
+    "maxX": 271.27,
+    "minZ": 383.03,
+    "maxZ": 527.25
+   }
+  },
+  {
+   "cx": 1,
+   "cz": 4,
+   "url": "tile_1_4.json",
+   "buildings": 12,
+   "bounds": {
+    "minX": 113.76,
+    "maxX": 271.24,
+    "minZ": 499.56,
+    "maxZ": 660.24
+   }
+  },
+  {
+   "cx": 1,
+   "cz": 5,
+   "url": "tile_1_5.json",
+   "buildings": 31,
+   "bounds": {
+    "minX": 133.13,
+    "maxX": 262.03,
+    "minZ": 616.94,
+    "maxZ": 775.75
+   }
+  },
+  {
+   "cx": 1,
+   "cz": 6,
+   "url": "tile_1_6.json",
+   "buildings": 15,
+   "bounds": {
+    "minX": 116.09,
+    "maxX": 282.45,
+    "minZ": 768.69,
+    "maxZ": 892.92
+   }
+  },
+  {
+   "cx": 1,
+   "cz": 7,
+   "url": "tile_1_7.json",
+   "buildings": 9,
+   "bounds": {
+    "minX": 121.91,
+    "maxX": 263.56,
+    "minZ": 867.49,
+    "maxZ": 1046.07
+   }
+  },
+  {
+   "cx": 1,
+   "cz": 8,
+   "url": "tile_1_8.json",
+   "buildings": 10,
+   "bounds": {
+    "minX": 118.34,
+    "maxX": 244.78,
+    "minZ": 1041.96,
+    "maxZ": 1115.18
+   }
+  },
+  {
+   "cx": 2,
+   "cz": -1,
+   "url": "tile_2_-1.json",
+   "buildings": 9,
+   "bounds": {
+    "minX": 256.02,
+    "maxX": 399.95,
+    "minZ": -153.79,
+    "maxZ": 19.63
+   }
+  },
+  {
+   "cx": 2,
+   "cz": -2,
+   "url": "tile_2_-2.json",
+   "buildings": 14,
+   "bounds": {
+    "minX": 238.39,
+    "maxX": 406.42,
+    "minZ": -292.64,
+    "maxZ": -106.95
+   }
+  },
+  {
+   "cx": 2,
+   "cz": -3,
+   "url": "tile_2_-3.json",
+   "buildings": 13,
+   "bounds": {
+    "minX": 265.95,
+    "maxX": 400.04,
+    "minZ": -402.16,
+    "maxZ": -240.4
+   }
+  },
+  {
+   "cx": 2,
+   "cz": -4,
+   "url": "tile_2_-4.json",
+   "buildings": 5,
+   "bounds": {
+    "minX": 229.75,
+    "maxX": 407.08,
+    "minZ": -478.91,
+    "maxZ": -364.02
+   }
+  },
+  {
+   "cx": 2,
+   "cz": -5,
+   "url": "tile_2_-5.json",
+   "buildings": 3,
+   "bounds": {
+    "minX": 226.1,
+    "maxX": 411.84,
+    "minZ": -637.7,
+    "maxZ": -461.9
+   }
+  },
+  {
+   "cx": 2,
+   "cz": -6,
+   "url": "tile_2_-6.json",
+   "buildings": 11,
+   "bounds": {
+    "minX": 268,
+    "maxX": 393.15,
+    "minZ": -796.38,
+    "maxZ": -611.13
+   }
+  },
+  {
+   "cx": 2,
+   "cz": -7,
+   "url": "tile_2_-7.json",
+   "buildings": 18,
+   "bounds": {
+    "minX": 249.49,
+    "maxX": 409.55,
+    "minZ": -909.14,
+    "maxZ": -743
+   }
+  },
+  {
+   "cx": 2,
+   "cz": -8,
+   "url": "tile_2_-8.json",
+   "buildings": 9,
+   "bounds": {
+    "minX": 271.82,
+    "maxX": 398.47,
+    "minZ": -1035.92,
+    "maxZ": -899.35
+   }
+  },
+  {
+   "cx": 2,
+   "cz": -9,
+   "url": "tile_2_-9.json",
+   "buildings": 11,
+   "bounds": {
+    "minX": 201.15,
+    "maxX": 400.15,
+    "minZ": -1193.2,
+    "maxZ": -1013.3
+   }
+  },
+  {
+   "cx": 2,
+   "cz": 0,
+   "url": "tile_2_0.json",
+   "buildings": 12,
+   "bounds": {
+    "minX": 246.38,
+    "maxX": 382.63,
+    "minZ": 3.71,
+    "maxZ": 127.01
+   }
+  },
+  {
+   "cx": 2,
+   "cz": 1,
+   "url": "tile_2_1.json",
+   "buildings": 12,
+   "bounds": {
+    "minX": 217.32,
+    "maxX": 338.94,
+    "minZ": 116.68,
+    "maxZ": 275.11
+   }
+  },
+  {
+   "cx": 2,
+   "cz": 2,
+   "url": "tile_2_2.json",
+   "buildings": 11,
+   "bounds": {
+    "minX": 265.53,
+    "maxX": 392.74,
+    "minZ": 243.23,
+    "maxZ": 397.54
+   }
+  },
+  {
+   "cx": 2,
+   "cz": 3,
+   "url": "tile_2_3.json",
+   "buildings": 50,
+   "bounds": {
+    "minX": 245.52,
+    "maxX": 398.81,
+    "minZ": 374.89,
+    "maxZ": 521.63
+   }
+  },
+  {
+   "cx": 2,
+   "cz": 4,
+   "url": "tile_2_4.json",
+   "buildings": 40,
+   "bounds": {
+    "minX": 249.66,
+    "maxX": 389.99,
+    "minZ": 507.45,
+    "maxZ": 643.71
+   }
+  },
+  {
+   "cx": 2,
+   "cz": 5,
+   "url": "tile_2_5.json",
+   "buildings": 36,
+   "bounds": {
+    "minX": 246.28,
+    "maxX": 398.91,
+    "minZ": 619.59,
+    "maxZ": 779.16
+   }
+  },
+  {
+   "cx": 2,
+   "cz": 6,
+   "url": "tile_2_6.json",
+   "buildings": 23,
+   "bounds": {
+    "minX": 253.98,
+    "maxX": 390.64,
+    "minZ": 757.13,
+    "maxZ": 914.05
+   }
+  },
+  {
+   "cx": 2,
+   "cz": 7,
+   "url": "tile_2_7.json",
+   "buildings": 29,
+   "bounds": {
+    "minX": 244.95,
+    "maxX": 394.69,
+    "minZ": 887.77,
+    "maxZ": 1040.26
+   }
+  },
+  {
+   "cx": 2,
+   "cz": 8,
+   "url": "tile_2_8.json",
+   "buildings": 15,
+   "bounds": {
+    "minX": 246.86,
+    "maxX": 393.4,
+    "minZ": 1015.35,
+    "maxZ": 1125.08
+   }
+  },
+  {
+   "cx": 3,
+   "cz": -1,
+   "url": "tile_3_-1.json",
+   "buildings": 14,
+   "bounds": {
+    "minX": 385.07,
+    "maxX": 523,
+    "minZ": -135.3,
+    "maxZ": -0.51
+   }
+  },
+  {
+   "cx": 3,
+   "cz": -2,
+   "url": "tile_3_-2.json",
+   "buildings": 25,
+   "bounds": {
+    "minX": 367.38,
+    "maxX": 532.26,
+    "minZ": -259.52,
+    "maxZ": -112.22
+   }
+  },
+  {
+   "cx": 3,
+   "cz": -3,
+   "url": "tile_3_-3.json",
+   "buildings": 15,
+   "bounds": {
+    "minX": 370.66,
+    "maxX": 530.95,
+    "minZ": -396.84,
+    "maxZ": -246.46
+   }
+  },
+  {
+   "cx": 3,
+   "cz": -4,
+   "url": "tile_3_-4.json",
+   "buildings": 16,
+   "bounds": {
+    "minX": 376.75,
+    "maxX": 518.03,
+    "minZ": -520.39,
+    "maxZ": -368.84
+   }
+  },
+  {
+   "cx": 3,
+   "cz": -5,
+   "url": "tile_3_-5.json",
+   "buildings": 10,
+   "bounds": {
+    "minX": 378.73,
+    "maxX": 528.1,
+    "minZ": -664.58,
+    "maxZ": -501
+   }
+  },
+  {
+   "cx": 3,
+   "cz": -6,
+   "url": "tile_3_-6.json",
+   "buildings": 7,
+   "bounds": {
+    "minX": 372.09,
+    "maxX": 532.04,
+    "minZ": -787.4,
+    "maxZ": -642.5
+   }
+  },
+  {
+   "cx": 3,
+   "cz": -7,
+   "url": "tile_3_-7.json",
+   "buildings": 21,
+   "bounds": {
+    "minX": 381.27,
+    "maxX": 527.62,
+    "minZ": -908.58,
+    "maxZ": -756.53
+   }
+  },
+  {
+   "cx": 3,
+   "cz": -8,
+   "url": "tile_3_-8.json",
+   "buildings": 27,
+   "bounds": {
+    "minX": 375.44,
+    "maxX": 514.69,
+    "minZ": -1041.54,
+    "maxZ": -881.31
+   }
+  },
+  {
+   "cx": 3,
+   "cz": -9,
+   "url": "tile_3_-9.json",
+   "buildings": 16,
+   "bounds": {
+    "minX": 381.86,
+    "maxX": 557.84,
+    "minZ": -1186.7,
+    "maxZ": -1012.67
+   }
+  },
+  {
+   "cx": 3,
+   "cz": 0,
+   "url": "tile_3_0.json",
+   "buildings": 28,
+   "bounds": {
+    "minX": 369.04,
+    "maxX": 517.74,
+    "minZ": -15.35,
+    "maxZ": 137.09
+   }
+  },
+  {
+   "cx": 3,
+   "cz": 1,
+   "url": "tile_3_1.json",
+   "buildings": 16,
+   "bounds": {
+    "minX": 355.62,
+    "maxX": 522.23,
+    "minZ": 118.09,
+    "maxZ": 266.05
+   }
+  },
+  {
+   "cx": 3,
+   "cz": 2,
+   "url": "tile_3_2.json",
+   "buildings": 12,
+   "bounds": {
+    "minX": 368.12,
+    "maxX": 520.26,
+    "minZ": 247.11,
+    "maxZ": 402.86
+   }
+  },
+  {
+   "cx": 3,
+   "cz": 3,
+   "url": "tile_3_3.json",
+   "buildings": 9,
+   "bounds": {
+    "minX": 377.09,
+    "maxX": 535.24,
+    "minZ": 382.9,
+    "maxZ": 524.74
+   }
+  },
+  {
+   "cx": 3,
+   "cz": 4,
+   "url": "tile_3_4.json",
+   "buildings": 31,
+   "bounds": {
+    "minX": 378.26,
+    "maxX": 519.73,
+    "minZ": 502.57,
+    "maxZ": 639.76
+   }
+  },
+  {
+   "cx": 3,
+   "cz": 5,
+   "url": "tile_3_5.json",
+   "buildings": 25,
+   "bounds": {
+    "minX": 377.72,
+    "maxX": 518.56,
+    "minZ": 629.9,
+    "maxZ": 776.1
+   }
+  },
+  {
+   "cx": 3,
+   "cz": 6,
+   "url": "tile_3_6.json",
+   "buildings": 31,
+   "bounds": {
+    "minX": 361.88,
+    "maxX": 520.84,
+    "minZ": 750.42,
+    "maxZ": 901.83
+   }
+  },
+  {
+   "cx": 3,
+   "cz": 7,
+   "url": "tile_3_7.json",
+   "buildings": 30,
+   "bounds": {
+    "minX": 381.06,
+    "maxX": 501.89,
+    "minZ": 882.66,
+    "maxZ": 1034.62
+   }
+  },
+  {
+   "cx": 3,
+   "cz": 8,
+   "url": "tile_3_8.json",
+   "buildings": 12,
+   "bounds": {
+    "minX": 380.35,
+    "maxX": 519.24,
+    "minZ": 1012.76,
+    "maxZ": 1114.03
+   }
+  },
+  {
+   "cx": 4,
+   "cz": -1,
+   "url": "tile_4_-1.json",
+   "buildings": 43,
+   "bounds": {
+    "minX": 504.33,
+    "maxX": 649.02,
+    "minZ": -141.89,
+    "maxZ": 9.91
+   }
+  },
+  {
+   "cx": 4,
+   "cz": -2,
+   "url": "tile_4_-2.json",
+   "buildings": 8,
+   "bounds": {
+    "minX": 489.34,
+    "maxX": 648.21,
+    "minZ": -294.99,
+    "maxZ": -114.69
+   }
+  },
+  {
+   "cx": 4,
+   "cz": -3,
+   "url": "tile_4_-3.json",
+   "buildings": 4,
+   "bounds": {
+    "minX": 496.38,
+    "maxX": 610.78,
+    "minZ": -396.98,
+    "maxZ": -285.19
+   }
+  },
+  {
+   "cx": 4,
+   "cz": -4,
+   "url": "tile_4_-4.json",
+   "buildings": 9,
+   "bounds": {
+    "minX": 513.7,
+    "maxX": 652.75,
+    "minZ": -545.11,
+    "maxZ": -353.06
+   }
+  },
+  {
+   "cx": 4,
+   "cz": -5,
+   "url": "tile_4_-5.json",
+   "buildings": 5,
+   "bounds": {
+    "minX": 492,
+    "maxX": 682.22,
+    "minZ": -651.66,
+    "maxZ": -504
+   }
+  },
+  {
+   "cx": 4,
+   "cz": -6,
+   "url": "tile_4_-6.json",
+   "buildings": 14,
+   "bounds": {
+    "minX": 501.41,
+    "maxX": 665.96,
+    "minZ": -770.97,
+    "maxZ": -627.66
+   }
+  },
+  {
+   "cx": 4,
+   "cz": -7,
+   "url": "tile_4_-7.json",
+   "buildings": 12,
+   "bounds": {
+    "minX": 500.96,
+    "maxX": 660.54,
+    "minZ": -896.91,
+    "maxZ": -744.77
+   }
+  },
+  {
+   "cx": 4,
+   "cz": -8,
+   "url": "tile_4_-8.json",
+   "buildings": 10,
+   "bounds": {
+    "minX": 497.46,
+    "maxX": 655.68,
+    "minZ": -1039.24,
+    "maxZ": -909.73
+   }
+  },
+  {
+   "cx": 4,
+   "cz": -9,
+   "url": "tile_4_-9.json",
+   "buildings": 5,
+   "bounds": {
+    "minX": 545.02,
+    "maxX": 657.78,
+    "minZ": -1092.41,
+    "maxZ": -998.54
+   }
+  },
+  {
+   "cx": 4,
+   "cz": 0,
+   "url": "tile_4_0.json",
+   "buildings": 44,
+   "bounds": {
+    "minX": 505.33,
+    "maxX": 650.49,
+    "minZ": -7.77,
+    "maxZ": 141.64
+   }
+  },
+  {
+   "cx": 4,
+   "cz": 1,
+   "url": "tile_4_1.json",
+   "buildings": 21,
+   "bounds": {
+    "minX": 520.07,
+    "maxX": 648.77,
+    "minZ": 120.83,
+    "maxZ": 280.69
+   }
+  },
+  {
+   "cx": 4,
+   "cz": 2,
+   "url": "tile_4_2.json",
+   "buildings": 28,
+   "bounds": {
+    "minX": 509.01,
+    "maxX": 646.43,
+    "minZ": 256.53,
+    "maxZ": 397.01
+   }
+  },
+  {
+   "cx": 4,
+   "cz": 3,
+   "url": "tile_4_3.json",
+   "buildings": 19,
+   "bounds": {
+    "minX": 515.39,
+    "maxX": 644.34,
+    "minZ": 374.76,
+    "maxZ": 520.34
+   }
+  },
+  {
+   "cx": 4,
+   "cz": 4,
+   "url": "tile_4_4.json",
+   "buildings": 44,
+   "bounds": {
+    "minX": 499.14,
+    "maxX": 651.62,
+    "minZ": 505.71,
+    "maxZ": 648.53
+   }
+  },
+  {
+   "cx": 4,
+   "cz": 5,
+   "url": "tile_4_5.json",
+   "buildings": 34,
+   "bounds": {
+    "minX": 500.61,
+    "maxX": 653.17,
+    "minZ": 626.09,
+    "maxZ": 781.01
+   }
+  },
+  {
+   "cx": 4,
+   "cz": 6,
+   "url": "tile_4_6.json",
+   "buildings": 16,
+   "bounds": {
+    "minX": 519.4,
+    "maxX": 647.94,
+    "minZ": 760.14,
+    "maxZ": 886.16
+   }
+  },
+  {
+   "cx": 4,
+   "cz": 7,
+   "url": "tile_4_7.json",
+   "buildings": 5,
+   "bounds": {
+    "minX": 492.96,
+    "maxX": 618.68,
+    "minZ": 879.01,
+    "maxZ": 1046.71
+   }
+  },
+  {
+   "cx": 4,
+   "cz": 8,
+   "url": "tile_4_8.json",
+   "buildings": 8,
+   "bounds": {
+    "minX": 525.68,
+    "maxX": 631.48,
+    "minZ": 1004.33,
+    "maxZ": 1131.27
+   }
+  },
+  {
+   "cx": 5,
+   "cz": -1,
+   "url": "tile_5_-1.json",
+   "buildings": 35,
+   "bounds": {
+    "minX": 630.94,
+    "maxX": 782.99,
+    "minZ": -137.01,
+    "maxZ": 8.04
+   }
+  },
+  {
+   "cx": 5,
+   "cz": -2,
+   "url": "tile_5_-2.json",
+   "buildings": 29,
+   "bounds": {
+    "minX": 625.99,
+    "maxX": 771.25,
+    "minZ": -278.58,
+    "maxZ": -124.1
+   }
+  },
+  {
+   "cx": 5,
+   "cz": -3,
+   "url": "tile_5_-3.json",
+   "buildings": 6,
+   "bounds": {
+    "minX": 634.24,
+    "maxX": 793.97,
+    "minZ": -398.83,
+    "maxZ": -222.53
+   }
+  },
+  {
+   "cx": 5,
+   "cz": -4,
+   "url": "tile_5_-4.json",
+   "buildings": 1,
+   "bounds": {
+    "minX": 631.04,
+    "maxX": 785.25,
+    "minZ": -541.42,
+    "maxZ": -393.22
+   }
+  },
+  {
+   "cx": 5,
+   "cz": -5,
+   "url": "tile_5_-5.json",
+   "buildings": 2,
+   "bounds": {
+    "minX": 666.71,
+    "maxX": 826.99,
+    "minZ": -639.6,
+    "maxZ": -494
+   }
+  },
+  {
+   "cx": 5,
+   "cz": -6,
+   "url": "tile_5_-6.json",
+   "buildings": 5,
+   "bounds": {
+    "minX": 633.42,
+    "maxX": 759.38,
+    "minZ": -783.21,
+    "maxZ": -611.77
+   }
+  },
+  {
+   "cx": 5,
+   "cz": -7,
+   "url": "tile_5_-7.json",
+   "buildings": 11,
+   "bounds": {
+    "minX": 626.62,
+    "maxX": 794.91,
+    "minZ": -910.08,
+    "maxZ": -738.33
+   }
+  },
+  {
+   "cx": 5,
+   "cz": -8,
+   "url": "tile_5_-8.json",
+   "buildings": 25,
+   "bounds": {
+    "minX": 616.96,
+    "maxX": 778.15,
+    "minZ": -1036.27,
+    "maxZ": -884.43
+   }
+  },
+  {
+   "cx": 5,
+   "cz": -9,
+   "url": "tile_5_-9.json",
+   "buildings": 2,
+   "bounds": {
+    "minX": 613.16,
+    "maxX": 777.76,
+    "minZ": -1115.42,
+    "maxZ": -1021.96
+   }
+  },
+  {
+   "cx": 5,
+   "cz": 0,
+   "url": "tile_5_0.json",
+   "buildings": 38,
+   "bounds": {
+    "minX": 633.02,
+    "maxX": 776.72,
+    "minZ": -13.38,
+    "maxZ": 133.14
+   }
+  },
+  {
+   "cx": 5,
+   "cz": 1,
+   "url": "tile_5_1.json",
+   "buildings": 26,
+   "bounds": {
+    "minX": 629.99,
+    "maxX": 778.22,
+    "minZ": 119,
+    "maxZ": 261.74
+   }
+  },
+  {
+   "cx": 5,
+   "cz": 2,
+   "url": "tile_5_2.json",
+   "buildings": 23,
+   "bounds": {
+    "minX": 628.43,
+    "maxX": 777.19,
+    "minZ": 253.04,
+    "maxZ": 394.38
+   }
+  },
+  {
+   "cx": 5,
+   "cz": 3,
+   "url": "tile_5_3.json",
+   "buildings": 41,
+   "bounds": {
+    "minX": 631.87,
+    "maxX": 786.3,
+    "minZ": 349.02,
+    "maxZ": 519.44
+   }
+  },
+  {
+   "cx": 5,
+   "cz": 4,
+   "url": "tile_5_4.json",
+   "buildings": 36,
+   "bounds": {
+    "minX": 636.25,
+    "maxX": 799.79,
+    "minZ": 491.65,
+    "maxZ": 704.51
+   }
+  },
+  {
+   "cx": 5,
+   "cz": 5,
+   "url": "tile_5_5.json",
+   "buildings": 20,
+   "bounds": {
+    "minX": 635.64,
+    "maxX": 771.07,
+    "minZ": 634.32,
+    "maxZ": 783.75
+   }
+  },
+  {
+   "cx": 5,
+   "cz": 6,
+   "url": "tile_5_6.json",
+   "buildings": 8,
+   "bounds": {
+    "minX": 633.49,
+    "maxX": 790.08,
+    "minZ": 765.87,
+    "maxZ": 903.98
+   }
+  },
+  {
+   "cx": 5,
+   "cz": 7,
+   "url": "tile_5_7.json",
+   "buildings": 3,
+   "bounds": {
+    "minX": 651.12,
+    "maxX": 756.55,
+    "minZ": 920.45,
+    "maxZ": 1039.93
+   }
+  },
+  {
+   "cx": 5,
+   "cz": 8,
+   "url": "tile_5_8.json",
+   "buildings": 3,
+   "bounds": {
+    "minX": 630.03,
+    "maxX": 700.45,
+    "minZ": 1046.26,
+    "maxZ": 1124.66
+   }
+  },
+  {
+   "cx": 6,
+   "cz": -1,
+   "url": "tile_6_-1.json",
+   "buildings": 13,
+   "bounds": {
+    "minX": 753.33,
+    "maxX": 930.17,
+    "minZ": -140.48,
+    "maxZ": 5.94
+   }
+  },
+  {
+   "cx": 6,
+   "cz": -2,
+   "url": "tile_6_-2.json",
+   "buildings": 7,
+   "bounds": {
+    "minX": 747.31,
+    "maxX": 888.12,
+    "minZ": -245.41,
+    "maxZ": -119.72
+   }
+  },
+  {
+   "cx": 6,
+   "cz": -3,
+   "url": "tile_6_-3.json",
+   "buildings": 3,
+   "bounds": {
+    "minX": 785.65,
+    "maxX": 926.04,
+    "minZ": -393.42,
+    "maxZ": -199.94
+   }
+  },
+  {
+   "cx": 6,
+   "cz": -4,
+   "url": "tile_6_-4.json",
+   "buildings": 4,
+   "bounds": {
+    "minX": 735.28,
+    "maxX": 882.67,
+    "minZ": -525.77,
+    "maxZ": -352.5
+   }
+  },
+  {
+   "cx": 6,
+   "cz": -5,
+   "url": "tile_6_-5.json",
+   "buildings": 2,
+   "bounds": {
+    "minX": 810.66,
+    "maxX": 915.47,
+    "minZ": -652.4,
+    "maxZ": -485.94
+   }
+  },
+  {
+   "cx": 6,
+   "cz": -6,
+   "url": "tile_6_-6.json",
+   "buildings": 4,
+   "bounds": {
+    "minX": 614.26,
+    "maxX": 1108.72,
+    "minZ": -1119.19,
+    "maxZ": -383.74
+   }
+  },
+  {
+   "cx": 6,
+   "cz": -7,
+   "url": "tile_6_-7.json",
+   "buildings": 2,
+   "bounds": {
+    "minX": 759.99,
+    "maxX": 919.97,
+    "minZ": -918.02,
+    "maxZ": -791.25
+   }
+  },
+  {
+   "cx": 6,
+   "cz": -8,
+   "url": "tile_6_-8.json",
+   "buildings": 10,
+   "bounds": {
+    "minX": 756.39,
+    "maxX": 902.89,
+    "minZ": -1054.06,
+    "maxZ": -882.87
+   }
+  },
+  {
+   "cx": 6,
+   "cz": -9,
+   "url": "tile_6_-9.json",
+   "buildings": 6,
+   "bounds": {
+    "minX": 744.62,
+    "maxX": 873.58,
+    "minZ": -1161.37,
+    "maxZ": -1008.1
+   }
+  },
+  {
+   "cx": 6,
+   "cz": 0,
+   "url": "tile_6_0.json",
+   "buildings": 18,
+   "bounds": {
+    "minX": 759.63,
+    "maxX": 895.3,
+    "minZ": -16.35,
+    "maxZ": 145.75
+   }
+  },
+  {
+   "cx": 6,
+   "cz": 1,
+   "url": "tile_6_1.json",
+   "buildings": 10,
+   "bounds": {
+    "minX": 760.16,
+    "maxX": 862.72,
+    "minZ": 120.27,
+    "maxZ": 258.16
+   }
+  },
+  {
+   "cx": 6,
+   "cz": 2,
+   "url": "tile_6_2.json",
+   "buildings": 35,
+   "bounds": {
+    "minX": 760.28,
+    "maxX": 899.15,
+    "minZ": 236.53,
+    "maxZ": 385.76
+   }
+  },
+  {
+   "cx": 6,
+   "cz": 3,
+   "url": "tile_6_3.json",
+   "buildings": 12,
+   "bounds": {
+    "minX": 759,
+    "maxX": 911.16,
+    "minZ": 360.64,
+    "maxZ": 520.68
+   }
+  },
+  {
+   "cx": 6,
+   "cz": 4,
+   "url": "tile_6_4.json",
+   "buildings": 1,
+   "bounds": {
+    "minX": 779.58,
+    "maxX": 890.23,
+    "minZ": 541.43,
+    "maxZ": 615.81
+   }
+  },
+  {
+   "cx": 6,
+   "cz": 5,
+   "url": "tile_6_5.json",
+   "buildings": 3,
+   "bounds": {
+    "minX": 764,
+    "maxX": 885.24,
+    "minZ": 668.19,
+    "maxZ": 775.41
+   }
+  },
+  {
+   "cx": 6,
+   "cz": 6,
+   "url": "tile_6_6.json",
+   "buildings": 6,
+   "bounds": {
+    "minX": 760.22,
+    "maxX": 852.82,
+    "minZ": 762.8,
+    "maxZ": 919.07
+   }
+  },
+  {
+   "cx": 6,
+   "cz": 7,
+   "url": "tile_6_7.json",
+   "buildings": 4,
+   "bounds": {
+    "minX": 765.02,
+    "maxX": 877.13,
+    "minZ": 883.65,
+    "maxZ": 1021.17
+   }
+  },
+  {
+   "cx": 6,
+   "cz": 8,
+   "url": "tile_6_8.json",
+   "buildings": 2,
+   "bounds": {
+    "minX": 793.92,
+    "maxX": 951.64,
+    "minZ": 964.29,
+    "maxZ": 1151.53
+   }
+  },
+  {
+   "cx": 6,
+   "cz": 9,
+   "url": "tile_6_9.json",
+   "buildings": 1,
+   "bounds": {
+    "minX": 707.93,
+    "maxX": 931.32,
+    "minZ": 1088.97,
+    "maxZ": 1242
+   }
+  },
+  {
+   "cx": 7,
+   "cz": -1,
+   "url": "tile_7_-1.json",
+   "buildings": 8,
+   "bounds": {
+    "minX": 887.03,
+    "maxX": 1035.29,
+    "minZ": -167.42,
+    "maxZ": 8.02
+   }
+  },
+  {
+   "cx": 7,
+   "cz": -2,
+   "url": "tile_7_-2.json",
+   "buildings": 3,
+   "bounds": {
+    "minX": 924.26,
+    "maxX": 1014.01,
+    "minZ": -236.86,
+    "maxZ": -162.39
+   }
+  },
+  {
+   "cx": 7,
+   "cz": -3,
+   "url": "tile_7_-3.json",
+   "buildings": 8,
+   "bounds": {
+    "minX": 888.85,
+    "maxX": 1052.08,
+    "minZ": -391.66,
+    "maxZ": -226.81
+   }
+  },
+  {
+   "cx": 7,
+   "cz": -4,
+   "url": "tile_7_-4.json",
+   "buildings": 15,
+   "bounds": {
+    "minX": 872.27,
+    "maxX": 1032.94,
+    "minZ": -522,
+    "maxZ": -363.97
+   }
+  },
+  {
+   "cx": 7,
+   "cz": -5,
+   "url": "tile_7_-5.json",
+   "buildings": 16,
+   "bounds": {
+    "minX": 852.63,
+    "maxX": 1031.31,
+    "minZ": -654.39,
+    "maxZ": -503.42
+   }
+  },
+  {
+   "cx": 7,
+   "cz": -6,
+   "url": "tile_7_-6.json",
+   "buildings": 2,
+   "bounds": {
+    "minX": 866.73,
+    "maxX": 1030.75,
+    "minZ": -804.15,
+    "maxZ": -635.46
+   }
+  },
+  {
+   "cx": 7,
+   "cz": -7,
+   "url": "tile_7_-7.json",
+   "buildings": 1,
+   "bounds": {
+    "minX": 937.06,
+    "maxX": 1001.46,
+    "minZ": -875.17,
+    "maxZ": -809.54
+   }
+  },
+  {
+   "cx": 7,
+   "cz": -8,
+   "url": "tile_7_-8.json",
+   "buildings": 2,
+   "bounds": {
+    "minX": 882.62,
+    "maxX": 962.85,
+    "minZ": -1003.78,
+    "maxZ": -919.58
+   }
+  },
+  {
+   "cx": 7,
+   "cz": -9,
+   "url": "tile_7_-9.json",
+   "buildings": 8,
+   "bounds": {
+    "minX": 865.88,
+    "maxX": 1040.2,
+    "minZ": -1151.8,
+    "maxZ": -989
+   }
+  },
+  {
+   "cx": 7,
+   "cz": 0,
+   "url": "tile_7_0.json",
+   "buildings": 16,
+   "bounds": {
+    "minX": 876.43,
+    "maxX": 1036.67,
+    "minZ": -7.51,
+    "maxZ": 140.52
+   }
+  },
+  {
+   "cx": 7,
+   "cz": 1,
+   "url": "tile_7_1.json",
+   "buildings": 13,
+   "bounds": {
+    "minX": 876.9,
+    "maxX": 1027.79,
+    "minZ": 105.89,
+    "maxZ": 223
+   }
+  },
+  {
+   "cx": 7,
+   "cz": 3,
+   "url": "tile_7_3.json",
+   "buildings": 20,
+   "bounds": {
+    "minX": 883.88,
+    "maxX": 1049.09,
+    "minZ": 374.17,
+    "maxZ": 529.63
+   }
+  },
+  {
+   "cx": 7,
+   "cz": 4,
+   "url": "tile_7_4.json",
+   "buildings": 16,
+   "bounds": {
+    "minX": 896.25,
+    "maxX": 1018.65,
+    "minZ": 508.44,
+    "maxZ": 640.41
+   }
+  },
+  {
+   "cx": 7,
+   "cz": 5,
+   "url": "tile_7_5.json",
+   "buildings": 3,
+   "bounds": {
+    "minX": 882.02,
+    "maxX": 1074.65,
+    "minZ": 631.42,
+    "maxZ": 831.13
+   }
+  },
+  {
+   "cx": 7,
+   "cz": 6,
+   "url": "tile_7_6.json",
+   "buildings": 4,
+   "bounds": {
+    "minX": 858.79,
+    "maxX": 1061.56,
+    "minZ": 744.88,
+    "maxZ": 921.33
+   }
+  },
+  {
+   "cx": 7,
+   "cz": 7,
+   "url": "tile_7_7.json",
+   "buildings": 3,
+   "bounds": {
+    "minX": 864.65,
+    "maxX": 1033.25,
+    "minZ": 899.91,
+    "maxZ": 1020.36
+   }
+  },
+  {
+   "cx": 7,
+   "cz": 8,
+   "url": "tile_7_8.json",
+   "buildings": 3,
+   "bounds": {
+    "minX": 911.84,
+    "maxX": 1015.52,
+    "minZ": 1019.71,
+    "maxZ": 1126.9
+   }
+  },
+  {
+   "cx": 8,
+   "cz": -1,
+   "url": "tile_8_-1.json",
+   "buildings": 4,
+   "bounds": {
+    "minX": 1024.06,
+    "maxX": 1142.44,
+    "minZ": -93.56,
+    "maxZ": 21.97
+   }
+  },
+  {
+   "cx": 8,
+   "cz": -2,
+   "url": "tile_8_-2.json",
+   "buildings": 3,
+   "bounds": {
+    "minX": 997.36,
+    "maxX": 1145.58,
+    "minZ": -287.22,
+    "maxZ": -94.41
+   }
+  },
+  {
+   "cx": 8,
+   "cz": -3,
+   "url": "tile_8_-3.json",
+   "buildings": 4,
+   "bounds": {
+    "minX": 1006.28,
+    "maxX": 1114.08,
+    "minZ": -384.63,
+    "maxZ": -283.72
+   }
+  },
+  {
+   "cx": 8,
+   "cz": -4,
+   "url": "tile_8_-4.json",
+   "buildings": 9,
+   "bounds": {
+    "minX": 1011.56,
+    "maxX": 1175.86,
+    "minZ": -526.27,
+    "maxZ": -369.29
+   }
+  },
+  {
+   "cx": 8,
+   "cz": -5,
+   "url": "tile_8_-5.json",
+   "buildings": 5,
+   "bounds": {
+    "minX": 981.82,
+    "maxX": 1124.65,
+    "minZ": -673.04,
+    "maxZ": -488.43
+   }
+  },
+  {
+   "cx": 8,
+   "cz": -6,
+   "url": "tile_8_-6.json",
+   "buildings": 12,
+   "bounds": {
+    "minX": 1021.81,
+    "maxX": 1163.28,
+    "minZ": -778.4,
+    "maxZ": -626.56
+   }
+  },
+  {
+   "cx": 8,
+   "cz": -7,
+   "url": "tile_8_-7.json",
+   "buildings": 4,
+   "bounds": {
+    "minX": 968.83,
+    "maxX": 1160.21,
+    "minZ": -952.21,
+    "maxZ": -742.51
+   }
+  },
+  {
+   "cx": 8,
+   "cz": -8,
+   "url": "tile_8_-8.json",
+   "buildings": 3,
+   "bounds": {
+    "minX": 1026.84,
+    "maxX": 1145.2,
+    "minZ": -1013.21,
+    "maxZ": -908.68
+   }
+  },
+  {
+   "cx": 8,
+   "cz": -9,
+   "url": "tile_8_-9.json",
+   "buildings": 1,
+   "bounds": {
+    "minX": 1074.79,
+    "maxX": 1183.26,
+    "minZ": -1086.14,
+    "maxZ": -979
+   }
+  },
+  {
+   "cx": 8,
+   "cz": 0,
+   "url": "tile_8_0.json",
+   "buildings": 4,
+   "bounds": {
+    "minX": 1024.01,
+    "maxX": 1116.38,
+    "minZ": 22.68,
+    "maxZ": 144.43
+   }
+  },
+  {
+   "cx": 8,
+   "cz": 1,
+   "url": "tile_8_1.json",
+   "buildings": 6,
+   "bounds": {
+    "minX": 1009.82,
+    "maxX": 1165.77,
+    "minZ": 112.39,
+    "maxZ": 265.93
+   }
+  },
+  {
+   "cx": 8,
+   "cz": 3,
+   "url": "tile_8_3.json",
+   "buildings": 3,
+   "bounds": {
+    "minX": 1040.84,
+    "maxX": 1143.6,
+    "minZ": 379.47,
+    "maxZ": 484.54
+   }
+  },
+  {
+   "cx": 8,
+   "cz": 4,
+   "url": "tile_8_4.json",
+   "buildings": 3,
+   "bounds": {
+    "minX": 1012.48,
+    "maxX": 1165.29,
+    "minZ": 480.94,
+    "maxZ": 682.08
+   }
+  },
+  {
+   "cx": 8,
+   "cz": 5,
+   "url": "tile_8_5.json",
+   "buildings": 1,
+   "bounds": {
+    "minX": 1024.69,
+    "maxX": 1087.18,
+    "minZ": 653.59,
+    "maxZ": 747.58
+   }
+  },
+  {
+   "cx": 8,
+   "cz": 6,
+   "url": "tile_8_6.json",
+   "buildings": 1,
+   "bounds": {
+    "minX": 1039.99,
+    "maxX": 1072,
+    "minZ": 767.36,
+    "maxZ": 837.63
+   }
+  },
+  {
+   "cx": 8,
+   "cz": 8,
+   "url": "tile_8_8.json",
+   "buildings": 1,
+   "bounds": {
+    "minX": 1064.17,
+    "maxX": 1097.77,
+    "minZ": 1068.35,
+    "maxZ": 1116.04
+   }
+  }
+ ],
+ "stats": {
+  "buildings": 4523,
+  "vertices": 34287,
+  "holes": 26,
+  "avgVertices": 7.58,
+  "tallest": 443.2,
+  "shortest": 1.8,
+  "footprintAreaTotal": 2837934.9,
+  "heightSourceCounts": {
+   "default": 300,
+   "tag:height": 4174,
+   "tag:building:levels": 49
+  },
+  "tiles": 320
+ }
+}

@@ -16,9 +16,17 @@
  *   node scripts/fetch-block.js --tol=0.5 --out=assets/blocks/x.json
  *   node scripts/fetch-block.js --lat-min=40.74 --lon-min=-73.99 --lat-max=40.75 --lon-max=-73.98
  *
- * The emitted file is the contract src/block.js reads. Bump SCHEMA when it
- * changes incompatibly; the loader refuses unknown schemas rather than
- * guessing.
+ * TILE MODE (streaming)
+ *   node scripts/fetch-block.js --tile=128 --out=assets/blocks/midtown-tiles/index.json
+ *
+ * Emits a *tileset* instead of one file: an index plus one JSON per chunk of the
+ * world lattice, which is what src/stream.js fetches lazily as you walk. The
+ * chunk membership rule is imported from src/chunks.js rather than reimplemented
+ * here — see that file for why the two must never disagree.
+ *
+ * The emitted file is the contract src/block.js and src/stream.js read. Bump
+ * SCHEMA when it changes incompatibly; the loader refuses unknown schemas rather
+ * than guessing.
  */
 
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
@@ -36,8 +44,16 @@ import {
   roundCm,
   simplifyRing,
 } from '../src/geo.js';
+import {
+  assignBuildings,
+  createChunkGrid,
+  unionBounds,
+} from '../src/chunks.js';
 
+/** Monolithic asset: one file, every building. Read by src/block.js. */
 const SCHEMA = 1;
+/** Tileset: an index plus one file per chunk. Read by src/stream.js. */
+const SCHEMA_TILES = 2;
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '..');
@@ -62,14 +78,18 @@ function parseArgs(argv) {
     originLon: DEFAULT_ORIGIN.lon,
     host: null,
     timeout: 55,
-    cache: 'shots/overpass-cache.json',
+    cache: null,
     refetch: false,
+    /** 0 = one monolithic file; >0 = tile mode at this many metres per chunk. */
+    tile: 0,
+    outExplicit: false,
+    cacheExplicit: false,
   };
   for (const a of argv) {
     const m = /^--([^=]+)=(.*)$/.exec(a);
     if (!m) continue;
     const [, k, v] = m;
-    if (k === 'tol' || k === 'floor' || k === 'timeout') out[k] = Number(v);
+    if (k === 'tol' || k === 'floor' || k === 'timeout' || k === 'tile') out[k] = Number(v);
     else if (k === 'lat-min') out.latMin = Number(v);
     else if (k === 'lat-max') out.latMax = Number(v);
     else if (k === 'lon-min') out.lonMin = Number(v);
@@ -77,7 +97,13 @@ function parseArgs(argv) {
     else if (k === 'origin-lat') out.originLat = Number(v);
     else if (k === 'origin-lon') out.originLon = Number(v);
     else if (k === 'refetch') out.refetch = v !== '0' && v !== 'false';
-    else out[k] = v;
+    else if (k === 'out') {
+      out.out = v;
+      out.outExplicit = true;
+    } else if (k === 'cache') {
+      out.cache = v;
+      out.cacheExplicit = true;
+    } else out[k] = v;
   }
   return out;
 }
@@ -153,16 +179,34 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * Raw-response cache. Overpass's public instances are publicly saturated, and
  * sweeping simplification tolerance should not mean re-downloading the same
  * block ten times. Cached under shots/ (gitignored dev artefacts) by default.
+ *
+ * KEYED BY QUERY. This used to be one fixed path, which meant a second run with
+ * a different bbox silently reused the first bbox's elements — you would get the
+ * old city back and no error. The query (bbox + timeout) is hashed into the
+ * filename so two bboxes can never share a cache entry. An explicit --cache=
+ * still wins verbatim, for anyone pointing at a hand-edited response.
  */
-async function loadRaw(query, a) {
-  if (!a.cache) return fetchOverpass(query, a.host ? [a.host] : HOSTS);
+function cachePathFor(a) {
+  if (a.cacheExplicit && a.cache) return resolve(ROOT, a.cache);
+  const query = buildQuery(a);
+  // FNV-1a: short, dependency-free, and all we need is collision-resistance
+  // across a handful of bboxes on one machine.
+  let h = 2166136261;
+  for (let i = 0; i < query.length; i++) {
+    h ^= query.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return resolve(ROOT, `shots/overpass-cache-${(h >>> 0).toString(16)}.json`);
+}
 
-  const cachePath = resolve(ROOT, a.cache);
+async function loadRaw(query, a) {
+  const cachePath = cachePathFor(a);
+  const rel = cachePath.slice(ROOT.length + 1);
   if (!a.refetch) {
     try {
       const cached = JSON.parse(await readFile(cachePath, 'utf8'));
       if (cached?.elements?.length) {
-        console.log(`  using cache ${a.cache} (${cached.elements.length} elements)`);
+        console.log(`  using cache ${rel} (${cached.elements.length} elements)`);
         return { json: cached, host: 'cache' };
       }
     } catch {
@@ -173,7 +217,7 @@ async function loadRaw(query, a) {
   const result = await fetchOverpass(query, a.host ? [a.host] : HOSTS);
   await mkdir(dirname(cachePath), { recursive: true });
   await writeFile(cachePath, JSON.stringify(result.json));
-  console.log(`  cached raw response -> ${a.cache}`);
+  console.log(`  cached raw response -> ${rel}`);
   return result;
 }
 
@@ -349,10 +393,12 @@ function stats(buildings) {
 async function main() {
   const a = parseArgs(process.argv.slice(2));
   const frame = createFrame({ lat: a.originLat, lon: a.originLon });
+  const tileMode = Number.isFinite(a.tile) && a.tile > 0;
 
   console.log(`Fetching buildings in [${a.latMin},${a.lonMin} -> ${a.latMax},${a.lonMax}]`);
   console.log(`  origin  ${a.originLat}, ${a.originLon}`);
   console.log(`  tolerance ${a.tol} m, floor height ${a.floor} m`);
+  if (tileMode) console.log(`  tile mode: ${a.tile} m chunks`);
 
   const { json, host } = await loadRaw(buildQuery(a), a);
   console.log(`  got ${json.elements?.length ?? 0} elements from ${host}`);
@@ -362,29 +408,25 @@ async function main() {
 
   const st = stats(buildings);
 
-  const payload = {
-    schema: SCHEMA,
-    meta: {
-      source: 'openstreetmap',
-      fetchedAt: new Date().toISOString(),
-      host,
-      origin: { lat: frame.lat0, lon: frame.lon0 },
-      bbox: { latMin: a.latMin, lonMin: a.lonMin, latMax: a.latMax, lonMax: a.lonMax },
-      tolerance: a.tol,
-      floorHeight: a.floor,
-      frame: 'equirectangular about origin, 1 unit = 1 m, +X east, -Z north, Y up',
-      warnings,
-    },
-    buildings,
-    stats: st,
+  const meta = {
+    source: 'openstreetmap',
+    fetchedAt: new Date().toISOString(),
+    host,
+    origin: { lat: frame.lat0, lon: frame.lon0 },
+    bbox: { latMin: a.latMin, lonMin: a.lonMin, latMax: a.latMax, lonMax: a.lonMax },
+    tolerance: a.tol,
+    floorHeight: a.floor,
+    frame: 'equirectangular about origin, 1 unit = 1 m, +X east, -Z north, Y up',
+    warnings,
   };
 
-  const outPath = resolve(ROOT, a.out);
-  await mkdir(dirname(outPath), { recursive: true });
-  await writeFile(outPath, JSON.stringify(payload, null, 1) + '\n');
+  if (tileMode) {
+    await writeTileset(a, meta, buildings, st, frame);
+  } else {
+    await writeBlock(a, meta, buildings, st);
+  }
 
-  console.log(`\nWrote ${a.out}`);
-  console.log(`  buildings ${st.buildings}  vertices ${st.vertices}  holes ${st.holes}`);
+  console.log(`\n  buildings ${st.buildings}  vertices ${st.vertices}  holes ${st.holes}`);
   console.log(`  avg vertices/building ${st.avgVertices}  tallest ${st.tallest} m`);
   console.log(`  height sources ${JSON.stringify(st.heightSourceCounts)}`);
   if (warnings.length) {
@@ -398,6 +440,96 @@ async function main() {
     console.error('\nNo buildings returned. Widen the bbox or check the Overpass hosts.');
     process.exit(1);
   }
+}
+
+async function writeBlock(a, meta, buildings, st) {
+  const payload = { schema: SCHEMA, meta, buildings, stats: st };
+
+  const outPath = resolve(ROOT, a.out);
+  await mkdir(dirname(outPath), { recursive: true });
+  await writeFile(outPath, JSON.stringify(payload, null, 1) + '\n');
+
+  console.log(`\nWrote ${a.out}`);
+}
+
+/**
+ * Tile mode: partition into the world lattice and write one file per occupied
+ * chunk, plus the index src/stream.js reads first.
+ *
+ * The lattice is anchored at the world origin and sized in metres — the same
+ * createChunkGrid/assignBuildings the runtime uses, imported from src/chunks.js.
+ * That is the point: a tile's contents and the chunk the runtime looks it up by
+ * come from one function, so they cannot drift.
+ */
+async function writeTileset(a, meta, buildings, st, frame) {
+  const grid = createChunkGrid(a.tile);
+  const assigned = assignBuildings(buildings, grid);
+
+  const outPath = resolve(ROOT, a.out);
+  const dir = dirname(outPath);
+  await mkdir(dir, { recursive: true });
+
+  const tiles = [];
+  let extent = null;
+
+  // Deterministic order (sorted keys) so re-running produces a diffable set.
+  const keys = [...assigned.keys()].sort();
+  for (const key of keys) {
+    const chunk = assigned.get(key);
+    const fileName = `tile_${chunk.cx}_${chunk.cz}.json`;
+    const bounds = chunk.bounds;
+    extent = unionBounds(extent, bounds);
+
+    tiles.push({
+      cx: chunk.cx,
+      cz: chunk.cz,
+      url: fileName,
+      buildings: chunk.buildings.length,
+      // Content bounds, so the runtime can prioritise and cull before it has
+      // fetched anything. Computed here from the same data the tile carries.
+      bounds,
+    });
+
+    const payload = {
+      schema: SCHEMA_TILES,
+      kind: 'tile',
+      meta: { ...meta, tile: { cx: chunk.cx, cz: chunk.cz, size: a.tile } },
+      cx: chunk.cx,
+      cz: chunk.cz,
+      buildings: chunk.buildings,
+    };
+    await writeFile(resolve(dir, fileName), JSON.stringify(payload) + '\n');
+  }
+
+  const index = {
+    schema: SCHEMA_TILES,
+    kind: 'tileset',
+    meta,
+    grid: {
+      size: a.tile,
+      // The lattice is origin-anchored, not bbox-anchored: chunk (0,0) is the
+      // chunk containing the frame origin. See src/chunks.js.
+      extent,
+    },
+    tiles,
+    stats: { ...st, tiles: tiles.length },
+  };
+
+  await writeFile(outPath, JSON.stringify(index, null, 1) + '\n');
+
+  const bytes = tiles.reduce((n, t) => n + t.buildings, 0);
+  console.log(`\nWrote ${a.out} + ${tiles.length} tile file(s)`);
+  if (extent) {
+    console.log(
+      `  extent x [${extent.minX.toFixed(0)}, ${extent.maxX.toFixed(0)}]  ` +
+        `z [${extent.minZ.toFixed(0)}, ${extent.maxZ.toFixed(0)}]  ` +
+        `(${(extent.maxX - extent.minX).toFixed(0)} x ${(extent.maxZ - extent.minZ).toFixed(0)} m)`
+    );
+  }
+  const sizes = tiles.map((t) => t.buildings).sort((x, y) => x - y);
+  console.log(
+    `  buildings/tile: min ${sizes[0]}  median ${sizes[sizes.length >> 1]}  max ${sizes[sizes.length - 1]}  total ${bytes}`
+  );
 }
 
 main().catch((e) => {
