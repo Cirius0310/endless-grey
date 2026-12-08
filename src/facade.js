@@ -7,7 +7,10 @@ import {
   FLOOR_Y,
   CEIL_Y,
   planInterior,
+  planLights,
   stairPoint,
+  EMIS_PANEL,
+  EMIS_POOL,
 } from './interior.js';
 
 /**
@@ -264,6 +267,11 @@ function createBuf() {
   const pos = [];
   const nrm = [];
   const col = [];
+  // One float per vertex: how much light this surface emits itself (step 7).
+  // Everything except the interior fixtures leaves it at 0, but the channel is
+  // always emitted, because merge.js refuses geometries whose attribute sets
+  // disagree and a chunk is only as mergeable as its plainest building.
+  const emis = [];
   return {
     /**
      * One quad as two triangles, flat normal and flat color.
@@ -277,7 +285,7 @@ function createBuf() {
      * product per quad at build time buys immunity to the whole class of
      * "the city renders as nothing but backface culling" bugs.
      */
-    quad(ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, nx, ny, nz, r, g, bl) {
+    quad(ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, nx, ny, nz, r, g, bl, e = 0) {
       const e1x = bx - ax;
       const e1y = by - ay;
       const e1z = bz - az;
@@ -293,6 +301,7 @@ function createBuf() {
       }
       for (let i = 0; i < 6; i++) nrm.push(nx, ny, nz);
       for (let i = 0; i < 6; i++) col.push(r, g, bl);
+      for (let i = 0; i < 6; i++) emis.push(e);
     },
     /**
      * Absorb a generated geometry (ShapeGeometry) with a flat color and an
@@ -332,6 +341,7 @@ function createBuf() {
         for (let k = 0; k < 3; k++) {
           nrm.push(n[i + 3 * k], n[i + 3 * k + 1], n[i + 3 * k + 2]);
           col.push(r, g, b);
+          emis.push(0);
         }
       }
       if (flat !== geom) flat.dispose();
@@ -343,6 +353,7 @@ function createBuf() {
       g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
       g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
       g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+      g.setAttribute('emis', new THREE.Float32BufferAttribute(emis, 1));
       g.computeBoundingSphere();
       return g;
     },
@@ -536,6 +547,53 @@ function buildInterior(buf, rings, interior) {
       _c.b,
       1.0
     );
+  }
+}
+
+// --- the ceiling lights (step 7) -----------------------------------------------
+
+/**
+ * One storey's ceiling fixtures and the pools they throw on its floor.
+ *
+ * Both are offset off the surface they sit on rather than sharing its plane —
+ * the fixture 3 cm into the room below the ceiling, the pool 2 cm above the
+ * floor — because a coplanar quad is a z-fighting pair, and this project has
+ * already paid for that bug once (see the winding-agnostic emitters).
+ *
+ * @param {object} buf      the building's geometry buffer
+ * @param {number[][][]} rings  footprint rings
+ * @param {object|null} blocked  a rect that is not ceiling (the stair shaft)
+ * @param {number} floorY   the storey's walking surface
+ * @param {number} ceilY    the storey's ceiling underside
+ * @param {function(): number} rand  the building's deterministic PRNG
+ */
+function addStoreyLights(buf, rings, blocked, floorY, ceilY, rand) {
+  const lights = planLights(rings, blocked, floorY, ceilY, rand);
+  // Fixture face and floor pool, in linear working space. The face is nearly
+  // white — it is a light source, and the emissive channel does the rest —
+  // while the pool is a warm, clearly brighter-than-floor surface: light
+  // landing is not a source, so it stays a lit surface rather than glowing.
+  _c.setHex(0xf4f1ea);
+  const lum = [_c.r, _c.g, _c.b];
+  _c.setHSL(0.09, 0.1, 0.62);
+  const pool = [_c.r, _c.g, _c.b];
+  const py = floorY + 0.02;
+  const ly = ceilY - 0.03;
+  for (const L of lights) {
+    const x0 = L.x - L.w / 2;
+    const x1 = L.x + L.w / 2;
+    const z0 = L.z - L.d / 2;
+    const z1 = L.z + L.d / 2;
+    // The face points down into the room; a down-facing quad is visible from
+    // anywhere below it, so the fixture reads from every spot in the storey.
+    buf.quad(x0, ly, z1, x1, ly, z1, x1, ly, z0, x0, ly, z0, 0, -1, 0,
+      lum[0], lum[1], lum[2], EMIS_PANEL);
+    const px0 = L.x - L.poolW / 2;
+    const px1 = L.x + L.poolW / 2;
+    const pz0 = L.z - L.poolD / 2;
+    const pz1 = L.z + L.poolD / 2;
+    buf.quad(px0, py, pz1, px1, py, pz1, px1, py, pz0, px0, py, pz0, 0, 1, 0,
+      pool[0], pool[1], pool[2], EMIS_POOL);
   }
 }
 
@@ -787,10 +845,32 @@ export function buildBuildingGeometry(b) {
     if (interior) {
       buildInterior(buf, rings, interior);
     } else {
-      // Ceiling: bright, boosted — the lobby is lit by hemisphere fill only
-      // (the sun reaches it through the door), so the ceiling carries the room.
+      // Ceiling: bright, boosted. The fixtures below hang under this ceiling on
+      // multi-storey plans, but a single-storey lobby has no slab to hang from,
+      // so the ceiling itself carries the room.
       _c.setHSL(0.6, 0.02, 0.74);
       addHorizontal(buf, rings, CEIL_Y, false, true, _c.r * 1.3, _c.g * 1.3, _c.b * 1.3);
+    }
+
+    // Ceiling fixtures for every storey (step 7). The storey list mirrors the
+    // interior liner's exactly: floor at FLOOR_Y (or the slab top), ceiling at
+    // the next slab's underside — or the cap ceiling on the top floor, which is
+    // the one ceiling with no stairwell hole in it, so only there does the
+    // shaft stop being an obstruction.
+    if (interior) {
+      for (let k = 0; k <= interior.K; k++) {
+        const top = k === interior.K;
+        addStoreyLights(
+          buf,
+          rings,
+          top ? null : interior.opening,
+          k === 0 ? FLOOR_Y : k * FLOOR_H,
+          top ? interior.capY : (k + 1) * FLOOR_H - SLAB_T,
+          rand
+        );
+      }
+    } else {
+      addStoreyLights(buf, rings, null, FLOOR_Y, CEIL_Y, rand);
     }
 
     // Door frame: two jambs and a soffit lining the reveal.

@@ -349,8 +349,9 @@ export function createDevConsole({ player, world, solids, lighting, debugApi, ui
       },
     },
     light: {
-      usage: 'shadows on|off | map 512..4096 | filter basic|pcf|soft | radius n | sun az el | int sun hemi',
-      desc: 'sun + shadow controls',
+      usage:
+        'shadows on|off | map 512..4096 | filter basic|pcf|soft | radius n | sun az el | int sun hemi | panels x',
+      desc: 'sun, shadow and interior-light controls',
       run(args) {
         const sub = (args[0] ?? '').toLowerCase();
         const s = debugApi.stats();
@@ -391,8 +392,15 @@ export function createDevConsole({ player, world, solids, lighting, debugApi, ui
             args[2] !== undefined ? needNum(args, 2, 'hemi') : null
           );
           print(`intensity sun ${lighting.sun.intensity} hemi ${lighting.hemi.intensity}`);
+        } else if (sub === 'panels') {
+          // 0 is the off switch: the fixtures stay in the geometry and the
+          // shared emissive uniform simply stops adding light.
+          const v = debugApi.setInteriorLight(needNum(args, 1, 'level'));
+          print(`interior light x${v}`);
         } else {
-          print('light shadows on|off | map N | filter basic|pcf|soft | radius n | sun az el | int sun hemi');
+          print(
+            'light shadows on|off | map N | filter basic|pcf|soft | radius n | sun az el | int sun hemi | panels x'
+          );
         }
       },
     },

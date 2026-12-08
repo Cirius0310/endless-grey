@@ -1,5 +1,9 @@
 import * as audio from './audio.js';
 import { saveSettings } from './settings.js';
+// The interior-light level lives with the material that consumes it
+// (src/massing.js owns the shared emissive uniform), so the debug API reaches
+// it directly rather than routing through the scene-light rig.
+import { setEmisLevel, getEmisLevel } from './massing.js';
 
 const d2r = (d) => (d * Math.PI) / 180;
 const r2d = (r) => (r * 180) / Math.PI;
@@ -67,6 +71,7 @@ export function createDebug({ renderer, player, world, solids, supports, lightin
         hud: hudVisible,
         shadows: lighting.shadowsOn,
         shadowMap: lighting.mapSize,
+        interiorLight: round(getEmisLevel()),
         sun: {
           azimuth: round(lighting.sunDir.azimuth, 1),
           elevation: round(lighting.sunDir.elevation, 1),
@@ -195,6 +200,15 @@ export function createDebug({ renderer, player, world, solids, supports, lightin
 
     setShadowRadius(n) {
       lighting.setRadius(n);
+    },
+
+    /**
+     * Interior light intensity (step 7): scales the emissive channel every
+     * ceiling fixture and floor pool rides. 0 turns the fixtures off without
+     * rebuilding a geometry — the level is a uniform, not a buffer.
+     */
+    setInteriorLight(level) {
+      return setEmisLevel(level);
     },
 
     setSun(azDeg, elDeg) {

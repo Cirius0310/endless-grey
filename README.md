@@ -134,6 +134,7 @@ light map 512..4096         shadow-map resolution
 light filter basic|pcf|soft shadow filtering
 light sun <az> <el>         sun direction (degrees)
 light int <sun> <hemi>      light intensities
+light panels 0..4           interior ceiling fixtures (0 = off)
 ```
 
 Shadows on/off and sun elevation persist to localStorage with the rest.
@@ -195,7 +196,7 @@ A small center crosshair is always on (hidden together with the panel via
 ## Tests
 
 `npm test` runs the headless regression suite (`scripts/test.js`) against real
-Chrome: 83 assertions covering movement math (walk/run/diagonal speeds, axis
+Chrome: 87 assertions covering movement math (walk/run/diagonal speeds, axis
 directions, yaw-only movement, braking), camera (look signs, pitch clamp,
 sensitivity hotkeys + clamps, FOV kick), collision (head-on stop, wall slide,
 non-penetration invariant, inside-box escape, corridor gap, empty-world
@@ -210,6 +211,12 @@ placement and refusals, determinism; the support registry answering lobby,
 slab, tread and street heights; two simulated climbs — up the first flight to
 the landing and around the U-turn onto the first slab; the doorway header and
 the slab railings colliding only on the floors they belong to),
+**interior lighting** (`planLights` spread and determinism, fixtures clear of
+walls, courtyards and the stairwell, the stepped keep-out fallback, no
+headroom means no lights; the `emis` attribute present on enterable and sealed
+buildings alike with only fixtures and pools emitting; the merged chunk buffer
+keeping the channel; and a render A/B proving the fixtures brighten a room and
+`0` puts them out),
 lighting/shadows (sun casts, ground + boxes receive/cast, shadow
 toggle, map-size clamp, sun direction, `light` console group, draw-call budget
 with the shadow pass), chunk streaming (grid consistency, one-chunk-per-
@@ -247,8 +254,9 @@ approach slides along the face plane, clear restores free movement.
 
 Next city steps, in order: ~~instancing pipeline~~ → **real-block spike** (done,
 below) → ~~shadow strategy for a city~~ → **chunk streaming** (done, step 4
-below) → **detailed facades + walk-in doors** (done, step 5 below) → interior
-verticality (floors, stairs) and sourced-asset dressing.
+below) → **detailed facades + walk-in doors** (done, step 5 below) → **interior
+verticality** (done, step 6 below) → **interior lighting** (done, step 7 below)
+→ sourced-asset dressing.
 
 ## City groundwork, step 2: the real-block spike
 
@@ -602,9 +610,8 @@ up exactly one collision radius short of its wall.
 - **Doors are not street-aware.** The longest edge is a proxy for "the face the
   street is on"; OSM has no door data here, and side-street doors would need
   building height against adjacent lot lines.
-- **The lobby liner is flat.** No wainscot, no lighting fixtures — the room is
-  lit by hemisphere fill only, which is why the ceiling carries a brightness
-  boost.
+- **The lobby liner is flat.** No wainscot, no furniture beyond the placeholder
+  block. (Lighting fixtures landed in step 7.)
 - **Window "reflections" are fake.** A brighter jitter on ~1-in-9 windows
   reads as sky catch at distance; there is no reflection probe.
 - **Courtyards are open air** with walled edges, not dressed space.
@@ -719,10 +726,9 @@ railing block only their own floor) and the support registry's answers.
 
 ### Known limitations
 
-- **Interiors are lit by hemisphere fill only.** Rooms read dim and flat in
-  screenshots; real interior lighting (or emissive ceiling panels) is a later
-  step. The cap ceiling and slab undersides carry brightness boosts for the
-  same reason the step-5 lobby ceiling did.
+- **Interiors are lit by hemisphere fill only** (fixed in step 7, below). The
+  cap ceiling and slab undersides still carry brightness boosts, which step 7
+  keeps: the boosts are what makes a fixture's own ceiling read as a surface.
 - **Descending is sticky, not gravity.** Step off an edge and the feet glide
   down to the next surface instead of falling. It is deterministic and
   fall-proof, which is the right trade until jumping and real gravity land.
@@ -735,6 +741,162 @@ railing block only their own floor) and the support registry's answers.
   way down. If a balcony or fire escape ever lands, it needs its own opening.
 - **`MAX_FLOORS = 6`.** Taller buildings keep six storeys and a cap ceiling;
   the void between cap and roof is invisible from both sides, but it is a void.
+
+## Step 7: interiors that are lit — ceiling fixtures and an emissive channel
+
+Step 6 gave a building floors you can climb. It did not give it light: every
+room was lit by the same hemisphere fill as the street, so an interior read as a
+grey box with a stair in it — the ceiling carried a hand-tuned brightness boost
+for exactly this reason, which is a hack standing in for a light source. Step 7
+puts a **luminaire on every ceiling** and the light it throws on the floor
+underneath it, without adding a single light to the scene.
+
+### Why emissive geometry and not lights
+
+The project's whole rendering budget rests on two rules: one shadow-casting sun
+plus one hemisphere fill, and one merged draw call per chunk. Real interior
+lights break both. Forward cost scales with lights × fragments, and the resident
+city alone carries 845 enterable buildings × up to 6 storeys — a handful of
+`PointLight`s per building is not a budget, it is a different renderer.
+
+So the light is **geometry that emits**, carried by a per-vertex float attribute:
+
+- Every building buffer gains one attribute, `emis` (`Float32`, item size 1),
+  alongside `position`, `normal` and `color`. A ceiling fixture's down-facing
+  face is written with `EMIS_PANEL = 1`; the pool it throws on the floor is
+  written with `EMIS_POOL = 0.16` — light *landing*, not a source, so the two
+  never read at the same strength. Everything else is `0`.
+- `src/massing.js` adds `enableEmissiveChannel(material)`, which injects an
+  `attribute float emis` / `varying float vEmis` pair and adds
+  `vEmis * emisColor` to `totalEmissiveRadiance`. It **chains** rather than
+  replaces `onBeforeCompile`, the same way `enableSunCascades` rewrites the sun
+  define — both injections ride one program.
+- `emisColor` is **one shared uniform** (`0xffd9a8`, warm white) rather than a
+  per-vertex colour, because the whole point is that the level is adjustable at
+  runtime without rebuilding a single buffer. `setEmisLevel(x)` clamps to
+  `0..4` and writes it; `DEBUG.setInteriorLight(x)` and `light panels <level>`
+  are the user-facing knobs, and `0` is a genuine off switch.
+- `MERGE_ATTRS` now lists `emis`, so `mergeGeometries` carries it into the chunk
+  buffer. The attribute set has to match across every input or the merge throws
+  — which is why sealed buildings get the attribute too, all zeros.
+
+Nothing about this casts a shadow, bounces, or respects a normal. It is a room
+that reads as lit, which is what the screenshots were missing.
+
+### One plan, many consumers (a third time)
+
+`planLights(rings, blocked, floorY, ceilY, rand)` joins `planDoor` and
+`planInterior` in `src/interior.js`: a pure, deterministic planner. It returns
+fixtures in lattice order, each with the rect of light it throws. The facade is
+its only consumer today, but the shape is deliberate — the collider rig and the
+support registry read the same plan as the geometry, and a light planner that
+disagrees with the ceiling is the kind of bug that is invisible until it isn't.
+
+Two decisions carry the design:
+
+- **The count is derived, not capped.** The first implementation used a fixed
+  lattice and scanned until it hit `LIGHT_MAX`. Measured against the real asset
+  that was badly wrong: **54 of 138 buildings hit the cap and 20 got no light
+  at all**, because the cap binds inside the first rows scanned — a 140 × 115 m
+  floor plate ended up lit at one end and dark at the other. The column and row
+  counts are now derived from the plate's own size at a target spacing
+  (`LIGHT_CELL = 4.5 m`) and thinned by one common factor when they overrun
+  `LIGHT_MAX = 20`. One factor on both axes keeps the grid square, so a big
+  plate is *sparser*, never lopsided.
+- **The keep-out steps down instead of giving up.** A tight room can refuse
+  every candidate at the full 1.9 m margin — an even column count leaves no
+  centred one, and a small footprint runs out of clearance. Rather than return
+  `[]`, the margin retries at `1.9 → 0.76 → 0.34`; the last rung only keeps the
+  fixture inside the footprint, because a dim room with one light beats a dark
+  one. The pool shrinks by the same factor, and the inequality that makes this
+  safe is written down at the `LIGHT_MARGIN` constant: the pool's overhang is
+  `LUMINAIRE_W × (POOL_SCALE − 1) / 2 = 1.24 m`, strictly under the 1.9 m margin
+  already proven clear, so a fixture that passes its fit test implies its pool
+  does too. That removed a redundant per-pool `rectFits` on a hot build path.
+
+Fixtures are axis-aligned like everything else, so each fit test is an exact
+AABB comparison against the footprint plus its courtyard holes plus the
+stairwell shaft — the shaft is passed as `blocked` on every storey whose ceiling
+is a slab, and as `null` on the cap ceiling, which has no hole in it. The one
+piece of randomness is the storey's orientation (`rand() < 0.5` picks which way
+the luminaire runs), drawn from the building's existing id-hashed PRNG, so the
+same building gets the same ceiling everywhere.
+
+### What the geometry does
+
+- **A fixture** is a 1.55 × 0.42 m quad hanging 3 cm under the ceiling, facing
+  down, at `EMIS_PANEL`.
+- **A pool** is the same rect scaled by 2.6, lying 2 cm above the floor, facing
+  up, at `EMIS_POOL`. Both offsets are the project's usual z-fighting discipline
+  — nothing is ever coplanar with the surface it sits on.
+- **Every storey gets a plan**, from the lobby slab up to the cap ceiling, with
+  the storey list mirroring the interior liner's exactly: floor at `FLOOR_Y` or
+  the slab top, ceiling at the next slab's underside. A single-storey lobby —
+  which has no slab to hang from — lights its own ceiling instead.
+- **Buildings with no door get the attribute and nothing else.** A sealed
+  building is not a room; it is not lit.
+
+### What it measured
+
+Back-to-back on the same machine, `?city=1`, 864 resident buildings:
+
+| | step 6 (HEAD) | step 7 |
+| --- | --- | --- |
+| resident triangles | 1,588,248 | **1,637,744** (+3.1%) |
+| chunk meshes = chunk draw calls | 51 | 51 |
+| `renderer.info` calls, one frame | 22 | 22 |
+| total chunk build | 753.9 ms | 862.6 ms (+14%) |
+| slowest single build | 21.8 ms | 23.5 ms |
+| ready | 18,371 ms | 18,737 ms (+2%) |
+| scene vertices | 4,764,748 | 4,913,236 |
+| emissive vertices | — | 149,208 |
+
+The draw-call invariant is untouched — this is more triangles in the same
+buffers, not more objects. The build-time increase is the planner and the extra
+quads, and it still lands inside the 6 ms/frame budget spreading: the slowest
+single chunk grew 1.7 ms.
+
+Coverage over the whole spike asset (145 buildings, 142 enterable, 138 with an
+interior):
+
+| | |
+| --- | --- |
+| storeys planned | 753 |
+| fixtures emitted | 2,588 |
+| **storeys with no light** | **0** |
+| fixtures per storey | min 1, median 3, max 11 |
+
+The zero is the number that matters, and it is the one the first implementation
+failed (20 unlit storeys). The suite pins it three ways: a planner test that a
+tight room still lands on a lower keep-out rung and that a storey with no
+headroom is not lit at all; a geometry test that the `emis` attribute is present
+per-vertex on both enterable and sealed buildings, carries exactly two levels,
+and keeps every triangle's winding consistent with its normal; and a **render
+A/B** — a private scene holding one synthetic room under hemisphere fill and
+nothing else, rendered twice through an offscreen target, asserting the lit
+frame is brighter and that `setEmisLevel(0)` puts the fixtures out.
+
+### Known limitations
+
+- **Light does not travel.** Emissive geometry illuminates the fragment it is on
+  and nothing else: no bounce, no shadow, no falloff onto the walls. The floor
+  pool is a drawn rectangle standing in for the light's footprint, and a fixture
+  lights the ceiling 3 cm above it as brightly as the floor 3 m below.
+- **The pool is a hard-edged quad.** No gradient, no soft edge — it reads as a
+  patch of light, which at walkthrough distance is fine and up close is not.
+- **One colour for every building.** `emisColor` is a single warm white; there
+  is no per-building tint, no fluorescent-versus-incandescent variety, and no
+  way to light a room a colour other than the global one.
+- **No light through the stairwell.** The shaft is a keep-out, so a fixture is
+  never *above* the hole — correct, since there is no ceiling there, but it
+  means the stair itself is never lit from directly over a flight.
+- **Fixtures are geometry, so they cost geometry.** 149 K of the resident city's
+  4.9 M vertices are emitting quads. That is 3% of triangles for the whole step;
+  an instanced fixture pass would make it ~0% and is the obvious optimisation if
+  the budget ever binds.
+- **Level is global.** `light panels` scales every fixture in the city at once.
+  A per-chunk or per-building level would need another attribute or a second
+  uniform, and there is no reason to pay for it until someone asks.
 
 ## In-page panel (bottom right)
 
@@ -809,9 +971,10 @@ src/lighting.js     sun + hemisphere, fitted/snapped/throttled shadow camera
 src/solids.js       static AABB colliders + circle resolution (city step 1)
 src/geo.js          world frame: lat/lon -> metres, ring cleanup (city step 2)
 src/block.js        spike block loader: whole asset, one merged mesh
-src/massing.js      shared chunk build + material (both loaders)
+src/massing.js      shared chunk build + material + emissive channel (step 7)
 src/facade.js       facade detail, door planning, enterable buildings (step 5)
 src/interior.js     interior planning: floors, U-turn stair, railings (step 6)
+                    light planning: ceiling fixtures and floor pools (step 7)
 src/supports.js     walkable-surface registry: what the feet stand on (step 6)
 src/chunks.js       chunk grid + the membership rule the fetcher shares
 src/stream.js       chunk streaming: residency, hysteresis, tile fetch, eviction

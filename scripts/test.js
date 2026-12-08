@@ -1144,6 +1144,176 @@ await test('step 6 geometry: slabs, stair and railings draw with correct winding
     : r;
 });
 
+// ==================== interior lighting (step 7) ==============================
+
+await test('planLights: fixtures spread over the plate, clear of walls and the shaft', async () => {
+  const r = await ev(async () => {
+    const I = await import('./src/interior.js');
+    const F = await import('./src/facade.js');
+    const ring = [[0, 0], [30, 0], [30, 10], [0, 10], [0, 0]];
+    const b = { id: 9101, height: 12, area: 300, rings: [ring] };
+    const d = F.planDoor(b);
+    const p = I.planInterior(b, d);
+    // A constant feed: the storey's orientation is the planner's only draw, so
+    // pinning it makes the whole plan reproducible without a PRNG of our own.
+    const feed = () => 0.5;
+    const lobby = I.planLights([ring], p.opening, 0.06, 3.4 - 0.25, feed);
+    const cap = I.planLights([ring], null, 2 * 3.4, p.capY, feed);
+    const again = I.planLights([ring], p.opening, 0.06, 3.4 - 0.25, feed);
+    const overlaps = (L, rect) =>
+      L.x + L.w / 2 > rect.minX && L.x - L.w / 2 < rect.maxX &&
+      L.z + L.d / 2 > rect.minZ && L.z - L.d / 2 < rect.maxZ;
+    const court = [[[0, 0], [40, 0], [40, 20], [0, 20], [0, 0]],
+      [[14, 6], [26, 6], [26, 14], [14, 14], [14, 6]]];
+    const courtLights = I.planLights(court, null, 0.06, 3.02, feed);
+    return {
+      lobby: lobby.length,
+      cap: cap.length,
+      deterministic: JSON.stringify(again) === JSON.stringify(lobby),
+      inside: lobby.every((L) => I.pointInRing(L.x, L.z, ring)),
+      offShaft: lobby.every((L) => !overlaps(L, p.opening)),
+      offPool: lobby.every((L) => !overlaps({ x: L.x, z: L.z, w: L.poolW, d: L.poolD }, p.opening)),
+      courtyard: courtLights.length > 0 && courtLights.every((L) => !I.pointInRing(L.x, L.z, court[1])),
+      // A tight room refuses the full keep-out and lands on a lower rung, and a
+      // storey with no headroom is not worth lighting at all.
+      tight: I.planLights([[[0, 0], [8, 0], [8, 4.5], [0, 4.5], [0, 0]]], null, 0.06, 3.02, feed).length,
+      noHeadroom: I.planLights([ring], null, 0.06, 1.2, feed).length,
+    };
+  });
+  return r.lobby >= 8 && r.cap >= 8 && r.deterministic && r.inside && r.offShaft &&
+    r.offPool && r.courtyard && r.tight >= 1 && r.noHeadroom === 0 ? true : r;
+});
+
+await test('step 7 geometry: the emissive channel rides every building, only fixtures emit', async () => {
+  const r = await ev(async () => {
+    const F = await import('./src/facade.js');
+    const I = await import('./src/interior.js');
+    const ring = [[0, 0], [30, 0], [30, 10], [0, 10], [0, 0]];
+    const tall = F.buildBuildingGeometry({ id: 9102, height: 12, area: 300, rings: [ring] });
+    // Under DOOR_MIN_HEIGHT there is no door, so no interior and no fixtures.
+    const sealed = F.buildBuildingGeometry({ id: 9103, height: 3, area: 300, rings: [ring] });
+    const scan = (g) => {
+      const e = g.getAttribute('emis');
+      const n = g.getAttribute('normal').array;
+      const p = g.getAttribute('position').array;
+      let emissive = 0;
+      let max = 0;
+      let winding = true;
+      for (let i = 0; i < e.count; i++) {
+        const v = e.getX(i);
+        if (v > 0) emissive++;
+        if (v > max) max = v;
+      }
+      for (let i = 0; i < p.length; i += 9) {
+        const e1x = p[i + 3] - p[i], e1y = p[i + 4] - p[i + 1], e1z = p[i + 5] - p[i + 2];
+        const e2x = p[i + 6] - p[i], e2y = p[i + 7] - p[i + 1], e2z = p[i + 8] - p[i + 2];
+        const dot = (e1y * e2z - e1z * e2y) * n[i] + (e1z * e2x - e1x * e2z) * n[i + 1] + (e1x * e2y - e1y * e2x) * n[i + 2];
+        if (dot <= 0) winding = false;
+      }
+      return {
+        attrs: Object.keys(g.attributes).sort().join(','),
+        perVertex: e.count === g.getAttribute('position').count,
+        itemSize: e.itemSize,
+        emissive,
+        max,
+        // Every emitting surface is a quad: 6 vertices, and the fixture face and
+        // its pool carry different levels.
+        quads: emissive % 6 === 0,
+        // Rounded: the buffer is Float32, so 0.16 lands on 0.15999999642...
+        levels: [...new Set(Array.from({ length: e.count }, (_, i) => e.getX(i))
+          .filter((v) => v > 0)
+          .map((v) => Math.round(v * 1000) / 1000))].sort((a, b) => a - b),
+        winding,
+      };
+    };
+    const a = scan(tall);
+    const s = scan(sealed);
+    tall.dispose();
+    sealed.dispose();
+    return { tall: a, sealed: s, PANEL: I.EMIS_PANEL, POOL: I.EMIS_POOL };
+  });
+  return r.tall.attrs === 'color,emis,normal,position' &&
+    r.tall.perVertex && r.tall.itemSize === 1 && r.tall.emissive > 0 &&
+    r.tall.quads && r.tall.winding &&
+    r.tall.max === r.PANEL &&
+    r.tall.levels.length === 2 && r.tall.levels[0] === r.POOL && r.tall.levels[1] === r.PANEL &&
+    r.sealed.emissive === 0 && r.sealed.winding ? true : r;
+});
+
+await test('step 7 merge: the chunk buffer keeps the channel and stays one draw call', async () => {
+  const r = await ev(async () => {
+    const M = await import('./src/massing.js');
+    const F = await import('./src/facade.js');
+    const ring = [[0, 0], [30, 0], [30, 10], [0, 10], [0, 0]];
+    const material = M.createMassingMaterial();
+    const built = M.buildChunkMesh(
+      [
+        { id: 9105, height: 12, area: 300, rings: [ring] },
+        { id: 9106, height: 20, area: 300, rings: [ring] },
+      ],
+      material
+    );
+    const g = built.mesh.geometry;
+    const merged = g.getAttribute('emis');
+    let emissive = 0;
+    for (let i = 0; i < merged.count; i++) if (merged.getX(i) > 0) emissive++;
+    const out = {
+      skipped: built.skipped,
+      attrs: Object.keys(g.attributes).sort().join(','),
+      meshes: 1,
+      perVertex: merged.count === g.getAttribute('position').count,
+      emissive,
+    };
+    built.mesh.geometry.dispose();
+    return out;
+  });
+  return r.skipped === 0 && r.attrs === 'color,emis,normal,position' && r.perVertex && r.emissive > 0
+    ? true
+    : r;
+});
+
+await test('interior light: the fixtures light the room, and 0 puts it out', async () => {
+  const r = await ev(async () => {
+    const THREE = await import('three');
+    const F = await import('./src/facade.js');
+    const M = await import('./src/massing.js');
+    // A scene of its own: one synthetic room, hemisphere fill and nothing else,
+    // so the only difference between the two renders is the emissive channel.
+    const scene = new THREE.Scene();
+    scene.add(new THREE.HemisphereLight(0xbdbdbd, 0x8f8f8f, 1.0));
+    const ring = [[-15, -5], [15, -5], [15, 5], [-15, 5], [-15, -5]];
+    scene.add(
+      new THREE.Mesh(
+        F.buildBuildingGeometry({ id: 9107, height: 12, area: 300, rings: [ring] }),
+        M.createMassingMaterial()
+      )
+    );
+    const cam = new THREE.PerspectiveCamera(75, 1, 0.1, 100);
+    cam.position.set(-13, 1.7, 0);
+    cam.lookAt(15, 2.8, 0); // down the long axis, tipped up at the ceiling
+    const rt = new THREE.WebGLRenderTarget(64, 64);
+    const lum = (level) => {
+      M.setEmisLevel(level);
+      __dev.renderer.setRenderTarget(rt);
+      __dev.renderer.render(scene, cam);
+      const buf = new Uint8Array(64 * 64 * 4);
+      __dev.renderer.readRenderTargetPixels(rt, 0, 0, 64, 64, buf);
+      __dev.renderer.setRenderTarget(null);
+      let s = 0;
+      for (let i = 0; i < buf.length; i += 4) s += buf[i] + buf[i + 1] + buf[i + 2];
+      return +(s / (64 * 64 * 3)).toFixed(2);
+    };
+    const off = lum(0);
+    const on = lum(1);
+    const clamped = [M.setEmisLevel(-3), M.setEmisLevel(99)];
+    const viaApi = [DEBUG.setInteriorLight(0), DEBUG.stats().interiorLight, DEBUG.setInteriorLight(1)];
+    rt.dispose();
+    return { off, on, clamped, viaApi };
+  });
+  return r.on > r.off * 1.05 && r.clamped[0] === 0 && r.clamped[1] === 4 &&
+    r.viaApi[0] === 0 && r.viaApi[1] === 0 && r.viaApi[2] === 1 ? true : r;
+});
+
 await test('hysteresis: a chunk survives past the load radius', async () => {
   // load 420 / unload 520. Walk steadily outward from the chunk containing the
   // origin and record how far it stays resident. With a band, it survives past
@@ -1458,8 +1628,20 @@ await test('console: light command group', async () => {
   await page.keyboard.type('light sun 90 30');
   await page.keyboard.press('Enter');
   const sun = await ev(() => DEBUG.stats().sun);
-  await ev(() => { DEBUG.closeConsole(); DEBUG.setShadowMap(2048); DEBUG.setSun(-35, 55); });
-  return off === false && on === true && map === 1024 && sun.azimuth === 90 && sun.elevation === 30 ? true : { off, on, map, sun };
+  await page.keyboard.type('light panels 0');
+  await page.keyboard.press('Enter');
+  const panels0 = await ev(() => DEBUG.stats().interiorLight);
+  await page.keyboard.type('light panels 2');
+  await page.keyboard.press('Enter');
+  const panels2 = await ev(() => DEBUG.stats().interiorLight);
+  await ev(() => {
+    DEBUG.closeConsole();
+    DEBUG.setShadowMap(2048);
+    DEBUG.setSun(-35, 55);
+    DEBUG.setInteriorLight(1);
+  });
+  return off === false && on === true && map === 1024 && sun.azimuth === 90 &&
+    sun.elevation === 30 && panels0 === 0 && panels2 === 2 ? true : { off, on, map, sun, panels0, panels2 };
 });
 
 await test('headless frame rate above 30 fps', async () => {

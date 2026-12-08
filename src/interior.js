@@ -66,6 +66,27 @@ const STAIR_D = STAIR_RUN + STAIR_LAND; // total stair depth
 const RAIL_T = 0.08; // railing thickness
 export const RAIL_H = 0.9; // railing height above the slab / landing
 
+// --- ceiling light constants (step 7) ------------------------------------------
+// Rooms are lit by the hemisphere fill alone (see the module header), so the
+// fixtures are geometry, not lights: an emissive luminaire face plus the pool
+// of light it throws on its own floor. Both are planned here and drawn by
+// src/facade.js, on the same axis-aligned discipline as the stair.
+
+export const LIGHT_CELL = 4.5; // target spacing between fixtures, metres
+export const LIGHT_MARGIN = 1.9; // keep-out from walls, courtyards and the shaft
+export const LIGHT_MAX = 20; // fixtures per storey, so a big floor plate stays cheap
+const LUMINAIRE_W = 1.55; // linear fixture, long axis
+const LUMINAIRE_D = 0.42; // ...and its short axis
+const POOL_SCALE = 2.6; // the footprint a fixture throws onto its floor
+// The margin has to cover the pool's overhang or a fixture that fits could
+// still throw its light through a wall: the overhang is
+// LUMINAIRE_W * (POOL_SCALE - 1) / 2 = 1.24 m, so 1.9 m leaves room to spare.
+// planLights() relies on that inequality instead of testing every pool.
+/** Emissive level of a fixture face — a light source. */
+export const EMIS_PANEL = 1;
+/** Emissive level of the pool it throws — light landing, not a source. */
+export const EMIS_POOL = 0.16;
+
 // --- deterministic helpers -----------------------------------------------------
 
 /** Even-odd point-in-ring test; rings are [x, z] pairs. Exported for supports.js. */
@@ -393,6 +414,140 @@ function computePlan(b, door, rings) {
     railings,
     support,
   };
+}
+
+/** AABB of one ring as [minX, minZ, maxX, maxZ], or null when unusable. */
+function ringBounds(ring) {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  let n = 0;
+  for (const p of ring) {
+    if (!isPt(p)) continue;
+    if (p[0] < minX) minX = p[0];
+    if (p[0] > maxX) maxX = p[0];
+    if (p[1] < minZ) minZ = p[1];
+    if (p[1] > maxZ) maxZ = p[1];
+    n++;
+  }
+  return n ? [minX, minZ, maxX, maxZ] : null;
+}
+
+/** A rect as a closed ring, so rectFits can treat it as a hole. */
+function rectRing(r) {
+  return [
+    [r.minX, r.minZ],
+    [r.maxX, r.minZ],
+    [r.maxX, r.maxZ],
+    [r.minX, r.maxZ],
+    [r.minX, r.minZ],
+  ];
+}
+
+/**
+ * Plan the ceiling fixtures of one storey: emissive luminaires on a lattice,
+ * each with the pool of light it throws onto the floor below it.
+ *
+ * WHY THIS IS PLANNED AND NOT DRAWN AD HOC
+ * Same reason as the stair: the fixture grid has to respect three things the
+ * caller would otherwise have to re-derive — the footprint, its courtyard
+ * holes, and the stairwell shaft (an open cut through every slab below the top
+ * floor, where a luminaire would hang in mid-air). rectFits already answers
+ * all three, so the shaft is simply appended to the hole list.
+ *
+ * The lattice is centred on the footprint's AABB and every fixture runs along
+ * one world axis for the whole storey: rows of luminaires aligned to the
+ * building read as a lighting plan, and axis alignment keeps each fit test an
+ * exact AABB comparison (the discipline the stair already follows).
+ *
+ * WHY THE COUNT IS DERIVED AND NOT CAPPED
+ * A constant lattice plus a count cap clusters every light along whichever edge
+ * the scan reaches first: the cap binds inside the first rows, so a 140 x 115 m
+ * floor plate ends up lit at one end and dark at the other. The column and row
+ * counts are instead derived from the plate's own size at a target spacing and
+ * thinned by one common factor when they overrun the budget, which keeps a room
+ * lit at a realistic density and spreads a plate's fixtures evenly over it.
+ *
+ * A tight room can still refuse every candidate — an even column count leaves
+ * no centred one, and a small footprint runs out of clearance entirely — so the
+ * keep-out steps down until something lands. The pool shrinks by the same
+ * factor, which is what keeps its overhang inside the margin at every setting
+ * (see LIGHT_MARGIN).
+ *
+ * @param {number[][][]} rings  footprint rings: [outer, ...courtyards]
+ * @param {{minX:number,minZ:number,maxX:number,maxZ:number}|null} blocked
+ *   a rect that is not ceiling — the stairwell shaft, on every storey whose
+ *   ceiling is a slab. Null for the cap ceiling (which has no hole) and for
+ *   single-storey lobbies.
+ * @param {number} floorY  the storey's walking surface (for the pool)
+ * @param {number} ceilY   the storey's ceiling underside
+ * @param {function(): number} rand  the building's deterministic PRNG
+ * @returns {{x:number,z:number,w:number,d:number,poolW:number,poolD:number}[]}
+ *   fixtures in lattice order, each with the rect of light it throws
+ */
+export function planLights(rings, blocked, floorY, ceilY, rand) {
+  const outer = rings && rings[0];
+  if (!Array.isArray(outer) || outer.length < 4) return [];
+  const b = ringBounds(outer);
+  if (!b) return [];
+  // A storey needs headroom to be worth lighting, and the fixture must sit
+  // below the ceiling without reaching the floor.
+  if (ceilY - floorY < 1.5) return [];
+
+  const holes = blocked ? rings.concat([rectRing(blocked)]) : rings;
+  const alongX = rand() < 0.5;
+  const w = alongX ? LUMINAIRE_W : LUMINAIRE_D;
+  const d = alongX ? LUMINAIRE_D : LUMINAIRE_W;
+
+  const W = b[2] - b[0];
+  const D = b[3] - b[1];
+  const cx = b[0] + W / 2;
+  const cz = b[1] + D / 2;
+
+  // Target spacing first, budget second: a room is lit at LIGHT_CELL whatever
+  // its size, and only a plate too big for the budget is thinned out — by the
+  // same factor on both axes, so the grid stays square and the aspect is kept.
+  // Whole counts throughout, so every fixture lands on the same grid on every
+  // machine (no randomness beyond the storey's orientation).
+  let cols = Math.max(1, Math.round(W / LIGHT_CELL));
+  let rows = Math.max(1, Math.round(D / LIGHT_CELL));
+  const thin = Math.sqrt((cols * rows) / LIGHT_MAX);
+  if (thin > 1) {
+    cols = Math.max(1, Math.round(cols / thin));
+    rows = Math.max(1, Math.round(rows / thin));
+  }
+
+  /** One pass over the lattice at a given keep-out; [] when nothing fits. */
+  const pass = (margin) => {
+    // The pool's overhang scales with the margin, so it always stays inside
+    // the rect that was just proven clear (see LIGHT_MARGIN).
+    const poolScale = 1 + (POOL_SCALE - 1) * (margin / LIGHT_MARGIN);
+    const out = [];
+    for (let iz = 0; iz < rows; iz++) {
+      for (let ix = 0; ix < cols; ix++) {
+        const x = cx + (ix - (cols - 1) / 2) * (W / cols);
+        const z = cz + (iz - (rows - 1) / 2) * (D / rows);
+        // The fit test runs on the fixture expanded by the keep-out, so a
+        // fixture that passes is guaranteed clearance from every wall, and its
+        // pool — strictly inside that rect — needs no test of its own.
+        if (!rectFits(x - w / 2 - margin, z - d / 2 - margin, x + w / 2 + margin, z + d / 2 + margin, holes)) {
+          continue;
+        }
+        out.push({ x, z, w, d, poolW: w * poolScale, poolD: d * poolScale });
+      }
+    }
+    return out;
+  };
+
+  // A tight room can refuse every candidate at the full keep-out, so the margin
+  // steps down until something lands. The last rung only keeps the fixture
+  // itself inside the footprint — a dim room with one light beats a dark one.
+  for (const margin of [LIGHT_MARGIN, LIGHT_MARGIN * 0.4, LIGHT_MARGIN * 0.18]) {
+    const out = pass(margin);
+    if (out.length) return out;
+  }
+  return [];
 }
 
 /** World [x, z] of a point in one plan's stair frame: O + uDir*u + vDir*v. */

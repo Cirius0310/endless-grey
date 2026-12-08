@@ -38,9 +38,74 @@ import { buildBuildingGeometry } from './facade.js';
  * Facade detail (glass, plinth, cornice, interior surfaces) is tinted per
  * surface via the geometry's `color` attribute, so one material covers the
  * whole city. The material color stays white — the attribute *is* the color.
+ *
+ * THE EMISSIVE CHANNEL (step 7)
+ * Interiors are lit by the hemisphere fill alone — real point lights are not an
+ * option here (845 enterable buildings x 6 storeys, and forward cost scales
+ * with lights x fragments), so the fixtures are geometry that carries their own
+ * light. A fourth attribute, `emis`, is a single float per vertex: 0 for
+ * everything that is merely lit, and a level for the ceiling luminaires and the
+ * pools they throw. enableEmissiveChannel() adds it to the shader; the color is
+ * one shared uniform, because there is exactly one colour temperature of
+ * interior light in the whole city and it should be tunable without touching a
+ * single buffer.
  */
 
-const MERGE_ATTRS = ['position', 'normal', 'color'];
+const MERGE_ATTRS = ['position', 'normal', 'color', 'emis'];
+
+/** Warm fixture white, linear working space (Color.setHex converts from sRGB). */
+const EMIS_BASE = new THREE.Color(0xffd9a8);
+
+/**
+ * The one interior-light uniform, shared by every massing material: both
+ * loaders' materials point their `emisColor` uniform at this same object, so
+ * setEmisLevel() reaches the whole city in one assignment and no rebuild.
+ */
+const EMIS = { value: EMIS_BASE.clone() };
+let emisLevel = 1;
+
+/**
+ * Interior light intensity. 0 switches every fixture and pool off without
+ * rebuilding a geometry; the level scales the shared colour, not the
+ * attribute, so the buffers stay valid at every setting.
+ */
+export function setEmisLevel(x) {
+  const v = Number(x);
+  emisLevel = Number.isFinite(v) ? Math.max(0, Math.min(4, v)) : 1;
+  EMIS.value.copy(EMIS_BASE).multiplyScalar(emisLevel);
+  return emisLevel;
+}
+
+export function getEmisLevel() {
+  return emisLevel;
+}
+
+/**
+ * Add the per-vertex emissive channel to a material's shader.
+ *
+ * Chain-safe exactly like enableSunCascades: an existing onBeforeCompile hook
+ * keeps running after the injection, so the two rewrites compose instead of
+ * overwriting each other.
+ *
+ * @param {THREE.Material} material a material whose geometry carries `emis`
+ */
+export function enableEmissiveChannel(material) {
+  const prev = material.onBeforeCompile;
+  material.onBeforeCompile = (shader, renderer) => {
+    shader.uniforms.emisColor = EMIS;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float emis;\nvarying float vEmis;')
+      .replace('#include <color_vertex>', '#include <color_vertex>\n\tvEmis = emis;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vEmis;\nuniform vec3 emisColor;')
+      .replace(
+        '#include <emissivemap_fragment>',
+        '#include <emissivemap_fragment>\n\ttotalEmissiveRadiance += vEmis * emisColor;'
+      );
+    if (prev) prev.call(material, shader, renderer);
+  };
+  return material;
+}
 
 /**
  * The city massing material: vertex-colored, lit, casts and receives the
@@ -53,6 +118,8 @@ export function createMassingMaterial() {
   // 3-cascade sun shadow (src/sunlight.js): the massing both casts and
   // receives — building-on-building shadow is the point of the city rig.
   enableSunCascades(material);
+  // Interior fixtures (step 7): both rewrites chain, order irrelevant.
+  enableEmissiveChannel(material);
   material.shadowSide = THREE.DoubleSide;
   return material;
 }
