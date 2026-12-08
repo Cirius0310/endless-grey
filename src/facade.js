@@ -304,6 +304,50 @@ function createBuf() {
       for (let i = 0; i < 6; i++) emis.push(e);
     },
     /**
+     * A triangle fan: one centre vertex, a ring of rim vertices in order, and a
+     * color and emissive level that ramp from the centre out to the rim.
+     *
+     * This is what makes a pool of light soft (step 8). `emis` is per-vertex and
+     * the shader interpolates it, so a fan whose rim sits at 0 fades to nothing
+     * instead of ending on the hard edge a flat quad gives. Ramping the color to
+     * the *same* value as the surface underneath does the other half: the rim is
+     * not merely dim there, it is indistinguishable from the floor.
+     *
+     * Winding is settled the same way `quad` settles it — one cross product on
+     * the first triangle against the intended normal. That is sound here because
+     * the rim is a convex ring written in order, so every triangle of the fan
+     * shares one orientation; a rim that crossed over itself would need per
+     * triangle checks, and nothing in this file builds one.
+     *
+     * @param {number[][]} rim  rim vertices in order, [x, y, z] each
+     * @param {number[]} c0     centre color
+     * @param {number[]} c1     rim color
+     */
+    fan(cx, cy, cz, rim, nx, ny, nz, c0, e0, c1, e1) {
+      const a = rim[0];
+      const b = rim[1];
+      const e1x = a[0] - cx;
+      const e1y = a[1] - cy;
+      const e1z = a[2] - cz;
+      const e2x = b[0] - cx;
+      const e2y = b[1] - cy;
+      const e2z = b[2] - cz;
+      const flip =
+        (e1y * e2z - e1z * e2y) * nx + (e1z * e2x - e1x * e2z) * ny + (e1x * e2y - e1y * e2x) * nz < 0;
+      for (let i = 0; i < rim.length; i++) {
+        const p = rim[i];
+        const q = rim[(i + 1) % rim.length];
+        if (!flip) {
+          pos.push(cx, cy, cz, p[0], p[1], p[2], q[0], q[1], q[2]);
+        } else {
+          pos.push(cx, cy, cz, q[0], q[1], q[2], p[0], p[1], p[2]);
+        }
+        for (let k = 0; k < 3; k++) nrm.push(nx, ny, nz);
+        col.push(c0[0], c0[1], c0[2], c1[0], c1[1], c1[2], c1[0], c1[1], c1[2]);
+        emis.push(e0, e1, e1);
+      }
+    },
+    /**
      * Absorb a generated geometry (ShapeGeometry) with a flat color and an
      * intended world normal. Indexed inputs are de-indexed first — copying the
      * indexed vertex array verbatim would drop every triangle. Each triangle's
@@ -361,6 +405,19 @@ function createBuf() {
 }
 
 const _c = new THREE.Color();
+
+// Interior floor tints, HSL. Both the surface that draws a floor and the light
+// pool that lands on it read these (step 8): a pool's rim is only invisible if
+// it settles on the exact color of the surface underneath, so the two must not
+// be free to drift apart.
+const FLOOR_LOBBY = [0.07, 0.05, 0.4];
+const FLOOR_SLAB = [0.08, 0.03, 0.5];
+
+/** Resolve an HSL triple to linear working-space rgb through the shared scratch. */
+function tint(hsl) {
+  _c.setHSL(hsl[0], hsl[1], hsl[2]);
+  return [_c.r, _c.g, _c.b];
+}
 
 /** Horizontal footprint surface (roof / floor / ceiling) at height y. */
 function addHorizontal(buf, ringList, y, negateZ, faceDown, r, g, b) {
@@ -485,8 +542,7 @@ function buildInterior(buf, rings, interior) {
   ];
   const slabRings = rings.concat([holeRing]);
 
-  _c.setHSL(0.08, 0.03, 0.5);
-  const topC = [_c.r, _c.g, _c.b];
+  const topC = tint(FLOOR_SLAB);
   _c.setHSL(0.6, 0.02, 0.74);
   const underC = [_c.r * 1.3, _c.g * 1.3, _c.b * 1.3];
   _c.setHSL(0.08, 0.03, 0.62);
@@ -565,9 +621,10 @@ function buildInterior(buf, rings, interior) {
  * @param {object|null} blocked  a rect that is not ceiling (the stair shaft)
  * @param {number} floorY   the storey's walking surface
  * @param {number} ceilY    the storey's ceiling underside
+ * @param {number[]} floorC the floor's own color — the pool fades into it
  * @param {function(): number} rand  the building's deterministic PRNG
  */
-function addStoreyLights(buf, rings, blocked, floorY, ceilY, rand) {
+function addStoreyLights(buf, rings, blocked, floorY, ceilY, floorC, rand) {
   const lights = planLights(rings, blocked, floorY, ceilY, rand);
   // Fixture face and floor pool, in linear working space. The face is nearly
   // white — it is a light source, and the emissive channel does the rest —
@@ -588,12 +645,25 @@ function addStoreyLights(buf, rings, blocked, floorY, ceilY, rand) {
     // anywhere below it, so the fixture reads from every spot in the storey.
     buf.quad(x0, ly, z1, x1, ly, z1, x1, ly, z0, x0, ly, z0, 0, -1, 0,
       lum[0], lum[1], lum[2], EMIS_PANEL);
-    const px0 = L.x - L.poolW / 2;
-    const px1 = L.x + L.poolW / 2;
-    const pz0 = L.z - L.poolD / 2;
-    const pz1 = L.z + L.poolD / 2;
-    buf.quad(px0, py, pz1, px1, py, pz1, px1, py, pz0, px0, py, pz0, 0, 1, 0,
-      pool[0], pool[1], pool[2], EMIS_POOL);
+    // The pool is a fan, not a quad (step 8). Eight points on the rectangle's
+    // perimeter — corners and edge midpoints, in order — give the whole rect as
+    // coverage while every boundary vertex lands at zero emission and the
+    // floor's own color, so the pool has no edge to see. The falloff runs 2 m
+    // along the fixture's long axis and 0.55 m across it, which stretches the
+    // iso-brightness contours the way a linear luminaire's light actually
+    // spreads; a single-point radial fan would round it off into a blob.
+    const hx = L.poolW / 2;
+    const hz = L.poolD / 2;
+    buf.fan(L.x, py, L.z, [
+      [L.x + hx, py, L.z],
+      [L.x + hx, py, L.z + hz],
+      [L.x, py, L.z + hz],
+      [L.x - hx, py, L.z + hz],
+      [L.x - hx, py, L.z],
+      [L.x - hx, py, L.z - hz],
+      [L.x, py, L.z - hz],
+      [L.x + hx, py, L.z - hz],
+    ], 0, 1, 0, pool, EMIS_POOL, floorC, 0);
   }
 }
 
@@ -840,8 +910,8 @@ export function buildBuildingGeometry(b) {
     // Floor: warm interior slab. Single-storey buildings keep the step-5
     // ceiling; multi-storey ones get the full interior instead (slabs, stair,
     // railings — see buildInterior), the first slab replacing this ceiling.
-    _c.setHSL(0.07, 0.05, 0.4);
-    addHorizontal(buf, rings, FLOOR_Y, true, false, _c.r, _c.g, _c.b);
+    const lobbyC = tint(FLOOR_LOBBY);
+    addHorizontal(buf, rings, FLOOR_Y, true, false, lobbyC[0], lobbyC[1], lobbyC[2]);
     if (interior) {
       buildInterior(buf, rings, interior);
     } else {
@@ -858,6 +928,7 @@ export function buildBuildingGeometry(b) {
     // the one ceiling with no stairwell hole in it, so only there does the
     // shaft stop being an obstruction.
     if (interior) {
+      const slabC = tint(FLOOR_SLAB);
       for (let k = 0; k <= interior.K; k++) {
         const top = k === interior.K;
         addStoreyLights(
@@ -866,11 +937,12 @@ export function buildBuildingGeometry(b) {
           top ? null : interior.opening,
           k === 0 ? FLOOR_Y : k * FLOOR_H,
           top ? interior.capY : (k + 1) * FLOOR_H - SLAB_T,
+          k === 0 ? lobbyC : slabC,
           rand
         );
       }
     } else {
-      addStoreyLights(buf, rings, null, FLOOR_Y, CEIL_Y, rand);
+      addStoreyLights(buf, rings, null, FLOOR_Y, CEIL_Y, lobbyC, rand);
     }
 
     // Door frame: two jambs and a soffit lining the reveal.

@@ -196,7 +196,7 @@ A small center crosshair is always on (hidden together with the panel via
 ## Tests
 
 `npm test` runs the headless regression suite (`scripts/test.js`) against real
-Chrome: 87 assertions covering movement math (walk/run/diagonal speeds, axis
+Chrome: 88 assertions covering movement math (walk/run/diagonal speeds, axis
 directions, yaw-only movement, braking), camera (look signs, pitch clamp,
 sensitivity hotkeys + clamps, FOV kick), collision (head-on stop, wall slide,
 non-penetration invariant, inside-box escape, corridor gap, empty-world
@@ -216,7 +216,10 @@ walls, courtyards and the stairwell, the stepped keep-out fallback, no
 headroom means no lights; the `emis` attribute present on enterable and sealed
 buildings alike with only fixtures and pools emitting; the merged chunk buffer
 keeping the channel; and a render A/B proving the fixtures brighten a room and
-`0` puts them out),
+`0` puts them out), **light falloff** (`buf.fan()` winding and area, every pool
+found as a structural `(peak, 0, 0) × 8` run, one fan per fixture, and every rim
+landing on the exact colour of the floor it sits on — read back out of the
+geometry so the tint and the ramp cannot drift apart),
 lighting/shadows (sun casts, ground + boxes receive/cast, shadow
 toggle, map-size clamp, sun direction, `light` console group, draw-call budget
 with the shadow pass), chunk streaming (grid consistency, one-chunk-per-
@@ -255,8 +258,8 @@ approach slides along the face plane, clear restores free movement.
 Next city steps, in order: ~~instancing pipeline~~ → **real-block spike** (done,
 below) → ~~shadow strategy for a city~~ → **chunk streaming** (done, step 4
 below) → **detailed facades + walk-in doors** (done, step 5 below) → **interior
-verticality** (done, step 6 below) → **interior lighting** (done, step 7 below)
-→ sourced-asset dressing.
+verticality** (done, step 6 below) → **interior lighting** (done, step 7 below) → **light falloff** (done, step 8
+below) → sourced-asset dressing.
 
 ## City groundwork, step 2: the real-block spike
 
@@ -879,11 +882,9 @@ frame is brighter and that `setEmisLevel(0)` puts the fixtures out.
 ### Known limitations
 
 - **Light does not travel.** Emissive geometry illuminates the fragment it is on
-  and nothing else: no bounce, no shadow, no falloff onto the walls. The floor
-  pool is a drawn rectangle standing in for the light's footprint, and a fixture
-  lights the ceiling 3 cm above it as brightly as the floor 3 m below.
-- **The pool is a hard-edged quad.** No gradient, no soft edge — it reads as a
-  patch of light, which at walkthrough distance is fine and up close is not.
+  and nothing else: no bounce, no shadow, no falloff onto the walls. Step 8 gave
+  the floor a real falloff; the walls and the ceiling around a fixture are still
+  uniformly dark no matter how close the light is (see step 8).
 - **One colour for every building.** `emisColor` is a single warm white; there
   is no per-building tint, no fluorescent-versus-incandescent variety, and no
   way to light a room a colour other than the global one.
@@ -897,6 +898,134 @@ frame is brighter and that `setEmisLevel(0)` puts the fixtures out.
 - **Level is global.** `light panels` scales every fixture in the city at once.
   A per-chunk or per-building level would need another attribute or a second
   uniform, and there is no reason to pay for it until someone asks.
+
+## Step 8: light that falls off — the fan primitive
+
+Step 7 put a light on every ceiling and a rectangle of light on every floor.
+The rectangles were the problem: walk up to one and it was a pale patch with a
+cliff edge, because `quad()` writes one flat emissive level across all six of its
+vertices. It read as a decal stuck to the floor rather than as light landing on
+it. Step 8 gives the pool an edge to fade out of — and the machinery to do it
+was already in place, unused.
+
+### The primitive
+
+`emis` is a **per-vertex** attribute and `vEmis` is a `varying`, so the
+rasterizer already interpolates it across a triangle. The only thing making the
+pool hard was that `quad()` pushed the same value six times. So step 8 adds one
+primitive to `createBuf()`:
+
+```js
+buf.fan(cx, cy, cz, rim, nx, ny, nz, centreColor, centreEmis, rimColor, rimEmis)
+```
+
+One centre vertex, a ring of rim vertices, and both the colour and the emissive
+level ramping from the centre out. Winding is settled the way `quad()` settles
+it — one cross product on the first triangle against the intended normal — which
+is sound because the rim is a convex ring written in order, so all eight
+triangles share one orientation.
+
+A pool is now **eight points on the rectangle's perimeter** (four corners, four
+edge midpoints, in order) with the centre at `EMIS_POOL` and every rim vertex at
+`0`. Two things fall out of that:
+
+- **The pool covers the whole rect** and reaches zero everywhere on its boundary,
+  so there is no edge left to see. Eight triangles instead of two.
+- **The falloff is stretched the way a linear luminaire's is.** It runs 2.3 m
+  along the fixture's long axis and 0.63 m across it, so the iso-brightness
+  contours come out elongated. A single-point *radial* fan would have rounded
+  the pool off into a blob under a 1.55 × 0.42 m fixture.
+
+### The rim ramps in colour, not just emission
+
+Zero emission is only half of "vanishes into the floor". The pool is opaque
+geometry sitting 2 cm above it, so a rim that is merely *dim* still ends on a
+visible seam of the wrong colour. The fan therefore ramps the **colour** too,
+from the pool's warm tint at the centre to the exact colour of the floor
+underneath.
+
+That made the floor tint a shared fact rather than two coincidences, so the two
+HSL triples that were inline in `buildInterior` and `buildBuildingGeometry`
+became `FLOOR_LOBBY` and `FLOOR_SLAB` next to the `_c` scratch, with a `tint()`
+helper. The surface that draws a floor and the pool that lands on it now read
+the same constant. The suite checks the consequence rather than the constant: it
+reads the floor's colour back *out of the geometry* and asserts every pool rim
+matches one of them, so drifting the two apart fails a test instead of showing
+up as a seam in a screenshot.
+
+### What the numbers said, twice
+
+The first render after the fan was correct and too dim. Step 7's flat patch
+carried `0.16` across its entire area; the same `0.16` spread over a falloff has
+a peak of `0.16` and most of its area well below it, and the room read as
+smudged rather than lit. `EMIS_POOL` went to **0.34** — the peak that matches
+what the flat patch was doing perceptually, not the number that preserves the
+average. `POOL_SCALE` went **2.6 → 3.0** for the same reason from the other
+side: the visible core of a falloff is smaller than the rect it lives in.
+
+`POOL_SCALE` has a hard ceiling, and it is worth writing down because it is not
+obvious from the constant. `LIGHT_MARGIN` proves a fixture is 1.9 m clear of
+every wall, and step 7 relies on the pool's overhang being *inside* that margin
+so it never has to fit-test pools at all. The overhang is
+`LUMINAIRE_W × (POOL_SCALE − 1) / 2`, which caps `POOL_SCALE` at
+`2 × LIGHT_MARGIN / LUMINAIRE_W + 1 = 3.45`. Raising the scale past that needs
+the margin raised with it — the inequality is now a comment at the constant with
+the arithmetic in it.
+
+### What was rejected
+
+The other half of "light does not travel" — walls and ceilings staying dark next
+to a fixture — was looked at and left alone, deliberately:
+
+- **A ceiling spill halo** around each fixture is physically right and the same
+  primitive, but at `LIGHT_CELL = 4.5 m` spacing a halo big enough to read
+  (≈4.65 m) overlaps its neighbour's, and two coplanar fans z-fight. Sizing the
+  halo to the lattice spacing would mean the planner returning the spacing and
+  the facade honouring it — a real change to a settled contract, for a subtle
+  effect.
+- **A wall gradient** has the same shape of problem plus a worse one: fixtures
+  are kept 1.9 m from every wall by construction, so an honest wall term needs
+  *horizontal* proximity to each fixture, which per-quad-per-storey geometry
+  cannot express. A height-only gradient would be brighter at the bottom of the
+  wall, which is backwards for a ceiling light.
+
+Both are recorded as limitations rather than faked. The pool was the artifact
+anyone actually saw.
+
+### What it measured
+
+Same machine, back to back, `?city=1`, 864 resident buildings:
+
+| | step 7 | step 8 |
+| --- | --- | --- |
+| resident triangles | 1,637,744 | **1,712,348** (+4.6%) |
+| chunk draw calls | 51 | 51 |
+| `renderer.info` calls, one frame | 22 | 22 |
+| total chunk build | 846.3 ms | 866.0 ms (+2.3%) |
+| slowest single build | 19.3 ms | 19.2 ms |
+| scene vertices | 4,913,236 | 5,137,048 |
+| emissive vertices | 149,208 | 174,076 |
+
+The triangle increase is exactly the predicted one: 12,434 resident pools ×
+6 extra triangles = **74,604**, and nothing else moved. Draw calls, build time
+per chunk and the slowest single build are all inside noise — the fan is more
+vertices in the same buffers, not more work anywhere that is budgeted.
+
+### Known limitations
+
+- **Walls and ceilings still do not receive light.** A fixture lights its own
+  face and the floor under it. Nothing bounces, and the ceiling 3 cm from a
+  blazing luminaire is exactly as dark as ceiling 30 m away. See *What was
+  rejected* for why the two cheap fakes were not shipped.
+- **The falloff is piecewise linear.** Eight triangles interpolate linearly, so
+  a pool is a tent, not a gaussian. It is smooth at walkthrough distance and
+  there is faint faceting if you put your nose against it.
+- **The pool is still a rectangle in plan.** The falloff is soft on every edge
+  but the footprint is a rect, so two adjacent pools at close spacing would
+  merge into a band with a flat middle rather than reading as two lights.
+- **`EMIS_POOL` is a tuned constant, not a measured one.** 0.34 was chosen by
+  looking at renders. There is no photometric unit anywhere in this project and
+  this is not the step where one starts.
 
 ## In-page panel (bottom right)
 
@@ -973,6 +1102,7 @@ src/geo.js          world frame: lat/lon -> metres, ring cleanup (city step 2)
 src/block.js        spike block loader: whole asset, one merged mesh
 src/massing.js      shared chunk build + material + emissive channel (step 7)
 src/facade.js       facade detail, door planning, enterable buildings (step 5)
+                    quad/fan emitters, light pools (step 8)
 src/interior.js     interior planning: floors, U-turn stair, railings (step 6)
                     light planning: ceiling fixtures and floor pools (step 7)
 src/supports.js     walkable-surface registry: what the feet stand on (step 6)

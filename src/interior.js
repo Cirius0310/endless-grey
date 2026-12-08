@@ -77,15 +77,23 @@ export const LIGHT_MARGIN = 1.9; // keep-out from walls, courtyards and the shaf
 export const LIGHT_MAX = 20; // fixtures per storey, so a big floor plate stays cheap
 const LUMINAIRE_W = 1.55; // linear fixture, long axis
 const LUMINAIRE_D = 0.42; // ...and its short axis
-const POOL_SCALE = 2.6; // the footprint a fixture throws onto its floor
+const POOL_SCALE = 3; // the footprint a fixture throws onto its floor
 // The margin has to cover the pool's overhang or a fixture that fits could
 // still throw its light through a wall: the overhang is
-// LUMINAIRE_W * (POOL_SCALE - 1) / 2 = 1.24 m, so 1.9 m leaves room to spare.
-// planLights() relies on that inequality instead of testing every pool.
+// LUMINAIRE_W * (POOL_SCALE - 1) / 2 = 1.55 m, so 1.9 m leaves room to spare.
+// planLights() relies on that inequality instead of testing every pool — which
+// caps POOL_SCALE at 2 * LIGHT_MARGIN / LUMINAIRE_W + 1 = 3.45. Raising the
+// scale past that needs LIGHT_MARGIN raised with it, not just the scale.
 /** Emissive level of a fixture face — a light source. */
 export const EMIS_PANEL = 1;
-/** Emissive level of the pool it throws — light landing, not a source. */
-export const EMIS_POOL = 0.16;
+/**
+ * Emissive level at the *centre* of the pool it throws — light landing, not a
+ * source. The pool is a fan whose rim sits at 0 (step 8), so this is a peak and
+ * not a plateau: most of the pool's area is well below it. Step 7's flat patch
+ * used 0.16 across its whole rect and read as a decal; the same 0.16 spread over
+ * a falloff read as a smudge, and the peak that matches it is ~0.34.
+ */
+export const EMIS_POOL = 0.34;
 
 // --- deterministic helpers -----------------------------------------------------
 

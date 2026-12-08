@@ -1198,11 +1198,13 @@ await test('step 7 geometry: the emissive channel rides every building, only fix
       const p = g.getAttribute('position').array;
       let emissive = 0;
       let max = 0;
+      let panels = 0;
       let winding = true;
       for (let i = 0; i < e.count; i++) {
         const v = e.getX(i);
         if (v > 0) emissive++;
         if (v > max) max = v;
+        if (Math.round(v * 1000) / 1000 === 1) panels++;
       }
       for (let i = 0; i < p.length; i += 9) {
         const e1x = p[i + 3] - p[i], e1y = p[i + 4] - p[i + 1], e1z = p[i + 5] - p[i + 2];
@@ -1216,10 +1218,11 @@ await test('step 7 geometry: the emissive channel rides every building, only fix
         itemSize: e.itemSize,
         emissive,
         max,
-        // Every emitting surface is a quad: 6 vertices, and the fixture face and
-        // its pool carry different levels.
-        quads: emissive % 6 === 0,
-        // Rounded: the buffer is Float32, so 0.16 lands on 0.15999999642...
+        // The fixture face is still a quad — 6 vertices apiece. The pool stopped
+        // being one in step 8, so the emissive total is no longer a multiple of
+        // 6 and this is the count that still has to be.
+        panels,
+        // Rounded: the buffer is Float32, so 0.34 lands on 0.34000000357...
         levels: [...new Set(Array.from({ length: e.count }, (_, i) => e.getX(i))
           .filter((v) => v > 0)
           .map((v) => Math.round(v * 1000) / 1000))].sort((a, b) => a - b),
@@ -1234,10 +1237,78 @@ await test('step 7 geometry: the emissive channel rides every building, only fix
   });
   return r.tall.attrs === 'color,emis,normal,position' &&
     r.tall.perVertex && r.tall.itemSize === 1 && r.tall.emissive > 0 &&
-    r.tall.quads && r.tall.winding &&
+    r.tall.panels > 0 && r.tall.panels % 6 === 0 && r.tall.winding &&
     r.tall.max === r.PANEL &&
     r.tall.levels.length === 2 && r.tall.levels[0] === r.POOL && r.tall.levels[1] === r.PANEL &&
     r.sealed.emissive === 0 && r.sealed.winding ? true : r;
+});
+
+await test('step 8 geometry: every pool is a fan whose rim vanishes into its floor', async () => {
+  const r = await ev(async () => {
+    const F = await import('./src/facade.js');
+    const I = await import('./src/interior.js');
+    const ring = [[0, 0], [30, 0], [30, 10], [0, 10], [0, 0]];
+    const g = F.buildBuildingGeometry({ id: 9108, height: 12, area: 300, rings: [ring] });
+    const p = g.getAttribute('position').array;
+    const nr = g.getAttribute('normal').array;
+    const c = g.getAttribute('color').array;
+    const e = g.getAttribute('emis').array;
+    const r3 = (v) => Math.round(v * 1000) / 1000;
+    const P = r3(I.EMIS_POOL);
+
+    // Winding and area across the whole buffer: a fan that repeated a rim point
+    // would collapse a triangle to zero, and a rim written out of order would
+    // flip half of them.
+    let badWinding = 0;
+    let degenerate = 0;
+    for (let i = 0; i < p.length; i += 9) {
+      const ax = p[i + 3] - p[i], ay = p[i + 4] - p[i + 1], az = p[i + 5] - p[i + 2];
+      const bx = p[i + 6] - p[i], by = p[i + 7] - p[i + 1], bz = p[i + 8] - p[i + 2];
+      const cx = ay * bz - az * by, cy = az * bx - ax * bz, cz = ax * by - ay * bx;
+      if (cx * nr[i] + cy * nr[i + 1] + cz * nr[i + 2] <= 0) badWinding++;
+      if (Math.hypot(cx, cy, cz) < 1e-9) degenerate++;
+    }
+
+    // A fan is unmistakable in the buffer: 24 emissive values laid down as
+    // (peak, 0, 0) eight times. Nothing else in the city produces that run, so
+    // finding it is a structural fact rather than a guess.
+    let fans = 0;
+    let rimBad = 0;
+    const rimColors = new Set();
+    for (let j = 0; j + 24 <= e.length; j += 3) {
+      let ok = true;
+      for (let k = 0; k < 24; k += 3) {
+        if (r3(e[j + k]) !== P || r3(e[j + k + 1]) !== 0 || r3(e[j + k + 2]) !== 0) { ok = false; break; }
+      }
+      if (!ok) continue;
+      fans++;
+      rimColors.add(`${c[3 * (j + 1)]},${c[3 * (j + 1) + 1]}`);
+      j += 21;
+    }
+
+    // The rim has to land on the floor's own color, or "vanishes into it" is a
+    // claim about emission only and the pool still ends on a visible seam. Read
+    // the floor's color out of the geometry rather than out of a constant, so
+    // the two cannot drift apart without this test noticing. Every storey has
+    // its own floor: the lobby tint below, the slab tint on each upper level.
+    const floorYs = [I.FLOOR_Y, I.FLOOR_H, 2 * I.FLOOR_H];
+    const floorColors = new Set();
+    for (let i = 0; i < p.length; i += 3) {
+      if (!floorYs.some((y) => Math.abs(p[i + 1] - y) < 1e-6)) continue;
+      if (nr[i + 1] < 0.9 || r3(e[i / 3]) !== 0) continue;
+      floorColors.add(`${c[i]},${c[i + 1]}`);
+    }
+    const rimOnFloor = [...rimColors].every((k) => floorColors.has(k));
+
+    const panels = e.reduce((a, v) => a + (r3(v) === r3(I.EMIS_PANEL) ? 1 : 0), 0) / 6;
+    g.dispose();
+    return { badWinding, degenerate, fans, panels, rimBad, rimOnFloor, rimColors: rimColors.size };
+  });
+  // Two rim colors, not one: the lobby's pools ramp into the lobby tint and the
+  // upper storeys' into the slab tint. A single color would mean the ramp had
+  // been pinned to one floor and every upper pool ended on a seam.
+  return r.badWinding === 0 && r.degenerate === 0 && r.fans > 0 &&
+    r.fans === r.panels && r.rimOnFloor && r.rimColors === 2 ? true : r;
 });
 
 await test('step 7 merge: the chunk buffer keeps the channel and stays one draw call', async () => {
