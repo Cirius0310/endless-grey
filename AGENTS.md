@@ -136,6 +136,11 @@ The same suite measured 5 m 35 s on the software rasteriser and 47 s on the GPU.
   `README: <what>`. The body explains the reasoning and the measurements — what
   was measured before, what the change makes it, and what was ruled out. Several
   paragraphs is normal here; a one-liner loses the reason.
+- **Push after every commit, without being asked.** A commit that only exists
+  locally is not finished work: `git push` is part of the commit step, not a
+  separate favour. Same gate as above — the suite has to be green first, and a
+  rejected push (non-fast-forward, no access) is reported rather than worked
+  around with a force-push.
 - `shots/` artifacts and the Overpass cache are gitignored. The committed block
   assets under `assets/blocks/` are the ones the game reads — regenerate them
   with `scripts/fetch-block.js`, don't hand-edit.
