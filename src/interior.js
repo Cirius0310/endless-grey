@@ -442,6 +442,34 @@ function ringBounds(ring) {
   return n ? [minX, minZ, maxX, maxZ] : null;
 }
 
+/**
+ * The x-spans of one ring at a given z, as sorted [x0, x1] pairs.
+ *
+ * Even-odd scanline: every edge that straddles the row contributes one x
+ * crossing, and sorting the crossings pairs them into inside intervals. A
+ * convex ring yields exactly one span; a footprint notched at this height
+ * yields more, which is why this returns a list rather than one interval.
+ * Horizontal edges never straddle a row and are skipped by the test.
+ */
+function rowSpans(ring, z) {
+  const xs = [];
+  for (let i = 0; i < ring.length - 1; i++) {
+    const p0 = ring[i];
+    const p1 = ring[i + 1];
+    if (!isPt(p0) || !isPt(p1)) continue;
+    const z0 = p0[1];
+    const z1 = p1[1];
+    if ((z0 <= z && z1 > z) || (z1 <= z && z0 > z)) {
+      xs.push(p0[0] + ((z - z0) * (p1[0] - p0[0])) / (z1 - z0));
+    }
+  }
+  if (xs.length < 2) return [];
+  xs.sort((a, b) => a - b);
+  const out = [];
+  for (let i = 0; i + 1 < xs.length; i += 2) out.push([xs[i], xs[i + 1]]);
+  return out;
+}
+
 /** A rect as a closed ring, so rectFits can treat it as a hole. */
 function rectRing(r) {
   return [
@@ -464,24 +492,28 @@ function rectRing(r) {
  * floor, where a luminaire would hang in mid-air). rectFits already answers
  * all three, so the shaft is simply appended to the hole list.
  *
- * The lattice is centred on the footprint's AABB and every fixture runs along
- * one world axis for the whole storey: rows of luminaires aligned to the
- * building read as a lighting plan, and axis alignment keeps each fit test an
- * exact AABB comparison (the discipline the stair already follows).
+ * Fixtures run in rows parallel to X at even z spacing, and every row's
+ * fixtures are spread across the x-spans the footprint actually occupies at
+ * that z (see rowSpans). Axis alignment keeps each fit test an exact AABB
+ * comparison (the discipline the stair already follows), and rows read as a
+ * lighting plan.
  *
- * WHY THE COUNT IS DERIVED AND NOT CAPPED
- * A constant lattice plus a count cap clusters every light along whichever edge
- * the scan reaches first: the cap binds inside the first rows, so a 140 x 115 m
- * floor plate ends up lit at one end and dark at the other. The column and row
- * counts are instead derived from the plate's own size at a target spacing and
- * thinned by one common factor when they overrun the budget, which keeps a room
- * lit at a realistic density and spreads a plate's fixtures evenly over it.
+ * WHY ROWS ARE MEASURED, NOT LATTICED OVER THE BOUNDING BOX
+ * The bounding box is a bad sampling domain: OSM footprints are heavily rotated,
+ * so a median building covers 0.46 of its own box and the worst cover 0.19.
+ * Laying a box-centred lattice over it spends most of the grid on the empty
+ * corners — on one measured 438 m² slab, 14 of 20 candidates were off the
+ * footprint and the storey kept a single light. A row span is exact, so a
+ * candidate is only ever generated where floor exists.
  *
- * A tight room can still refuse every candidate — an even column count leaves
- * no centred one, and a small footprint runs out of clearance entirely — so the
- * keep-out steps down until something lands. The pool shrinks by the same
- * factor, which is what keeps its overhang inside the margin at every setting
- * (see LIGHT_MARGIN).
+ * The budget is spent by counting, not by guessing: how many fixtures a row
+ * holds depends on the footprint's shape at that z, so the row count is thinned
+ * by one common factor only after counting what the rows really hold.
+ *
+ * A tight room can still refuse every candidate — clearance can eat a short row
+ * whole — so the keep-out steps down until something lands. The pool shrinks by
+ * the same factor, which is what keeps its overhang inside the margin at every
+ * setting (see LIGHT_MARGIN).
  *
  * @param {number[][][]} rings  footprint rings: [outer, ...courtyards]
  * @param {{minX:number,minZ:number,maxX:number,maxZ:number}|null} blocked
@@ -508,34 +540,68 @@ export function planLights(rings, blocked, floorY, ceilY, rand) {
   const w = alongX ? LUMINAIRE_W : LUMINAIRE_D;
   const d = alongX ? LUMINAIRE_D : LUMINAIRE_W;
 
-  const W = b[2] - b[0];
+  // Only the box's depth is still consulted, to pitch the rows across it. Its
+  // width is not: that was the bug — see the note above.
   const D = b[3] - b[1];
-  const cx = b[0] + W / 2;
   const cz = b[1] + D / 2;
 
+  /**
+   * Fixture x positions in one row at z, at a given keep-out.
+   *
+   * Each span is cut into LIGHT_CELL-wide cells and a fixture goes at the
+   * centre of each. Cell centres rather than cell endpoints is deliberate, and
+   * it is what keeps a diagonal building lit: a footprint edge is slanted, so a
+   * fixture bolted to the end of a span has its expanded rect straddling the
+   * slant and fails rectFits, while the same fixture one cell further in is
+   * clear. It is also how a real lighting plan looks — luminaires are not fixed
+   * to the wall.
+   *
+   * The 1 mm guard on the inset is load-bearing: without it a fixture lands
+   * exactly `margin` inside a straight wall and its expanded rect lands exactly
+   * *on* the boundary, where pointInRing has no defined answer.
+   */
+  const rowXs = (z, margin) => {
+    const ins = margin + w / 2 + 1e-3;
+    const out = [];
+    for (const [x0, x1] of rowSpans(outer, z)) {
+      const lo = x0 + ins;
+      const len = x1 - ins - lo;
+      if (len < 0) continue;
+      const n = Math.max(1, Math.round(len / LIGHT_CELL));
+      for (let ix = 0; ix < n; ix++) out.push(lo + ((ix + 0.5) * len) / n);
+    }
+    return out;
+  };
+
+  const rowAt = (iz, rowsN) => cz + (iz - (rowsN - 1) / 2) * (D / rowsN);
+
   // Target spacing first, budget second: a room is lit at LIGHT_CELL whatever
-  // its size, and only a plate too big for the budget is thinned out — by the
-  // same factor on both axes, so the grid stays square and the aspect is kept.
-  // Whole counts throughout, so every fixture lands on the same grid on every
-  // machine (no randomness beyond the storey's orientation).
-  let cols = Math.max(1, Math.round(W / LIGHT_CELL));
+  // its size, and only a storey too big for the budget is thinned — by one
+  // common factor on the row count, so rows stay evenly pitched. Whole counts
+  // throughout, so every fixture lands on the same grid on every machine (no
+  // randomness beyond the storey's orientation). Counting rather than deriving
+  // from the bounding box is what makes the thin factor honest: the row count
+  // is only thinned once the rows have been asked how much they hold.
   let rows = Math.max(1, Math.round(D / LIGHT_CELL));
-  const thin = Math.sqrt((cols * rows) / LIGHT_MAX);
-  if (thin > 1) {
-    cols = Math.max(1, Math.round(cols / thin));
-    rows = Math.max(1, Math.round(rows / thin));
+  const countRows = (rowsN) => {
+    let n = 0;
+    for (let iz = 0; iz < rowsN; iz++) n += rowXs(rowAt(iz, rowsN), LIGHT_MARGIN).length;
+    return n;
+  };
+  const held = countRows(rows);
+  if (held > LIGHT_MAX) {
+    rows = Math.max(1, Math.round(rows / Math.sqrt(held / LIGHT_MAX)));
   }
 
-  /** One pass over the lattice at a given keep-out; [] when nothing fits. */
+  /** One pass over the rows at a given keep-out; [] when nothing fits. */
   const pass = (margin) => {
     // The pool's overhang scales with the margin, so it always stays inside
     // the rect that was just proven clear (see LIGHT_MARGIN).
     const poolScale = 1 + (POOL_SCALE - 1) * (margin / LIGHT_MARGIN);
     const out = [];
     for (let iz = 0; iz < rows; iz++) {
-      for (let ix = 0; ix < cols; ix++) {
-        const x = cx + (ix - (cols - 1) / 2) * (W / cols);
-        const z = cz + (iz - (rows - 1) / 2) * (D / rows);
+      const z = rowAt(iz, rows);
+      for (const x of rowXs(z, margin)) {
         // The fit test runs on the fixture expanded by the keep-out, so a
         // fixture that passes is guaranteed clearance from every wall, and its
         // pool — strictly inside that rect — needs no test of its own.

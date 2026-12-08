@@ -196,7 +196,7 @@ A small center crosshair is always on (hidden together with the panel via
 ## Tests
 
 `npm test` runs the headless regression suite (`scripts/test.js`) against real
-Chrome: 88 assertions covering movement math (walk/run/diagonal speeds, axis
+Chrome: 89 assertions covering movement math (walk/run/diagonal speeds, axis
 directions, yaw-only movement, braking), camera (look signs, pitch clamp,
 sensitivity hotkeys + clamps, FOV kick), collision (head-on stop, wall slide,
 non-penetration invariant, inside-box escape, corridor gap, empty-world
@@ -219,7 +219,9 @@ keeping the channel; and a render A/B proving the fixtures brighten a room and
 `0` puts them out), **light falloff** (`buf.fan()` winding and area, every pool
 found as a structural `(peak, 0, 0) × 8` run, one fan per fixture, and every rim
 landing on the exact colour of the floor it sits on — read back out of the
-geometry so the tint and the ramp cannot drift apart),
+geometry so the tint and the ramp cannot drift apart), **lighting density** (every
+storey of the real asset lit, none sparser than 400 m² per fixture, and a rotated
+slab lit along its length — the assertions the old bounding-box lattice fails),
 lighting/shadows (sun casts, ground + boxes receive/cast, shadow
 toggle, map-size clamp, sun direction, `light` console group, draw-call budget
 with the shadow pass), chunk streaming (grid consistency, one-chunk-per-
@@ -259,7 +261,7 @@ Next city steps, in order: ~~instancing pipeline~~ → **real-block spike** (don
 below) → ~~shadow strategy for a city~~ → **chunk streaming** (done, step 4
 below) → **detailed facades + walk-in doors** (done, step 5 below) → **interior
 verticality** (done, step 6 below) → **interior lighting** (done, step 7 below) → **light falloff** (done, step 8
-below) → sourced-asset dressing.
+below) → **lighting density** (done, step 9 below) → sourced-asset dressing.
 
 ## City groundwork, step 2: the real-block spike
 
@@ -879,6 +881,12 @@ A/B** — a private scene holding one synthetic room under hemisphere fill and
 nothing else, rendered twice through an offscreen target, asserting the lit
 frame is brighter and that `setEmisLevel(0)` puts the fixtures out.
 
+**Correction, added in step 9.** The zero was real and it was the wrong metric.
+Counting *presence* hid a median of 174 m² of floor per fixture and one plate lit
+by three lamps; the 2,588 fixtures above are only 17.8% of the candidates the
+planner generated. Step 9 replaces the sampling domain and raises this to 10,623
+fixtures at a median of 52 m² each — see step 9 below.
+
 ### Known limitations
 
 - **Light does not travel.** Emissive geometry illuminates the fragment it is on
@@ -1022,10 +1030,140 @@ vertices in the same buffers, not more work anywhere that is budgeted.
   there is faint faceting if you put your nose against it.
 - **The pool is still a rectangle in plan.** The falloff is soft on every edge
   but the footprint is a rect, so two adjacent pools at close spacing would
-  merge into a band with a flat middle rather than reading as two lights.
+  merge into a band with a flat middle rather than reading as two lights. *(Step
+  9 made this happen for real — at the new density, roughly half the buildings
+  have pools that touch along a row. See step 9's limitations.)*
 - **`EMIS_POOL` is a tuned constant, not a measured one.** 0.34 was chosen by
   looking at renders. There is no photometric unit anywhere in this project and
   this is not the step where one starts.
+
+## Step 9: lighting density — the row-span fix
+
+Step 7 shipped with a claim in this file that turned out to be true and useless:
+**"storeys with no light: 0"**. That metric measures *presence*. Measuring
+*adequacy* instead — square metres of floor per fixture — found 753 storeys
+keeping only **17.8%** of the fixture candidates the planner generated, a median
+of 174 m² per light, and a 16,306 m² floor plate lit by **three** fixtures at
+5,435 m² each. A room with one light in it is not a lit room; it is a dark room
+with a lamp.
+
+### The diagnosis was wrong first
+
+The first explanation offered was that the lattice was centred on the footprint's
+bounding box, so its outer ring sat exactly on the box boundary and the 1.9 m
+keep-out rejected the whole ring. That is a clean story and it is false.
+
+Classifying every candidate on a 438 m² building that got exactly one light:
+
+| outcome | count |
+| --- | --- |
+| lattice candidates (5 × 4) | 20 |
+| off the footprint entirely | **14** |
+| inside a courtyard | 0 |
+| inside the stair shaft | 0 |
+| rejected at the box edge | **0** |
+
+The edge ring was never being rejected. The real problem is the *sampling
+domain*. `b.area` in the assets is the true shoelace area of `rings[0]`
+(`scripts/fetch-block.js`, `area: roundCm(area(rings[0]))`), not a bounding box,
+so that 45.1 × 30.8 m box holding 438 m² of floor is a **diagonal slab filling
+31.5% of its own box**. Across the asset the fill ratio runs min 0.194, median
+0.461, max 0.661 — OSM footprints are heavily rotated, and a box-centred lattice
+spends most of its grid on the empty corners. Keep rate tracks fill directly:
+27.8% at fill ≥ 0.5 against 12.5% below it.
+
+Worth recording because it is the second time in this project that a plausible
+mechanism survived review until it was counted.
+
+### Rows are measured, not latticed
+
+`planLights` now walks the footprint itself. For each row's z it computes the
+x-spans the polygon actually occupies at that height — `rowSpans`, an even-odd
+scanline that returns a *list* of spans, because a notched footprint has more
+than one — and cuts each span into `LIGHT_CELL`-wide cells with a fixture at the
+centre of each. A candidate is now only ever generated where floor exists.
+
+**Cell centres, not cell endpoints, and that is the part that took two tries.**
+The first version put fixtures at the ends of each span, which is the worst
+possible placement on a slanted edge: `rectFits` demands the fixture's whole
+keep-out rect clear the wall, and a rect bolted to a diagonal edge always
+straddles it. That version lit 682 of 753 storeys — it *fixed* the density and
+*introduced* 71 dark rooms. Centring each cell moves every fixture one cell
+inboard, which is also how a real lighting plan looks: luminaires are not fixed
+to the wall.
+
+The budget is spent by counting rather than guessing. How many fixtures a row
+holds depends on the footprint's shape at that z, so `LIGHT_MAX` thins the row
+count only after the rows have been asked what they hold.
+
+### What it measured
+
+Coverage over the spike asset (145 buildings, 138 enterable, 753 storeys):
+
+| | step 7–8 | step 9 |
+| --- | --- | --- |
+| fixtures emitted | 2,588 | **10,623** (4.1×) |
+| storeys with no light | 0 | 0 |
+| fixtures per storey (median) | 3 | **11** |
+| m² of floor per fixture, median | 174 | **52** |
+| m² per fixture, p90 | 329 | **106** |
+| m² per fixture, worst | **5,435** | **245** |
+
+Distribution of m² per fixture, the measure that actually matters:
+
+| | step 7–8 | step 9 |
+| --- | --- | --- |
+| under 50 m² | 3 | 340 |
+| 50–150 m² | 300 | 384 |
+| 150–400 m² | 408 | 29 |
+| over 400 m² | 42 | **0** |
+
+Render cost, `?block=1` (the same 145-building asset the density table covers —
+note this is a different vantage from the `?city=1` tables above, which use the
+~4,500-building tileset):
+
+| | step 8 | step 9 |
+| --- | --- | --- |
+| resident triangles | 341,353 | **421,973** (+23.6%) |
+| chunk draw calls | 1 | 1 |
+| collision solids | 2,605 | 2,605 |
+| frame time | 39.63 ms | 39.29 ms |
+
+The triangle increase is the predicted one: 8,054 extra fixtures × (2 panel +
+8 fan) triangles = 80,540, against a measured 80,620. Draw calls and solids are
+untouched — `planLights` feeds geometry only, never colliders, which is why
+solids did not move. Frame time did not move either; the cost is vertices in
+buffers that were already being drawn.
+
+The A/B, same camera inside building 34633854 (7,702 m², six storeys):
+
+| sparse (step 8) | dense (step 9) |
+| --- | --- |
+| ![](shots/step9-sparse.png) | ![](shots/step9-dense.png) |
+
+### What it measured that is still wrong
+
+- **Pools now merge into bands.** Step 8 predicted this and listed it as a
+  limitation; step 9 made it real. A pool is `LUMINAIRE × POOL_SCALE` = 4.65 m
+  on its long axis against a 4.5 m cell pitch, so in a row where the luminaire
+  runs along X, adjacent pools touch and read as one continuous strip rather
+  than two lights. Half the buildings orient that way. It looks like strip
+  lighting, which is not *wrong*, but it is not what the falloff was designed
+  to show either. Fixing it means either a longer cell pitch or a smaller
+  `POOL_SCALE`, and both trade against the density this step just bought.
+- **A narrow diagonal room still gets little light.** A 40 × 9 m slab rotated
+  30° gets 4 fixtures. That is correct rather than broken: the 1.9 m keep-out
+  demands a 6.74 m clearance envelope in a 9 m room, so only the centre cell of
+  each row survives. The keep-out ladder only steps down when *nothing* lands,
+  not when a room is under-lit, and teaching it to care about density was
+  judged out of scope for a step whose job was the sampling domain.
+- **Density is not photometry.** 52 m² per fixture is a plausible office
+  spacing chosen by looking at renders. Nothing here is measured in lumens.
+
+The suite pins the density, not just the presence: a new test walks every
+storey of the real asset and requires zero unlit storeys, no storey sparser than
+400 m² per fixture, and a rotated slab lit along at least half its length. It
+fails against the old planner on four separate assertions.
 
 ## In-page panel (bottom right)
 

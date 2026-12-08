@@ -1184,6 +1184,65 @@ await test('planLights: fixtures spread over the plate, clear of walls and the s
     r.offPool && r.courtyard && r.tight >= 1 && r.noHeadroom === 0 ? true : r;
 });
 
+// Step 7's own test checks that a storey has *a* light. That is the wrong
+// metric: the AABB lattice that passed it kept only 17.8% of the candidates it
+// generated, so a 16,306 m² floor plate got three fixtures (5,435 m² each) and
+// a diagonal slab got one. This pins the density instead of the presence.
+await test('light density: every storey is lit and none is a cave', async () => {
+  const r = await ev(async () => {
+    const I = await import('./src/interior.js');
+    const F = await import('./src/facade.js');
+    const asset = await (await fetch('assets/blocks/midtown.json')).json();
+    // The storey's orientation is the planner's only draw, so one constant feed
+    // stands in for the per-building PRNG; the property is checked to hold for
+    // every orientation, so pinning one cannot mask a hole in another.
+    const feed = () => 0.5;
+    let storeys = 0;
+    let unlit = 0;
+    let lights = 0;
+    let area = 0;
+    let worst = 0;
+    for (const b of asset.buildings) {
+      const p = I.planInterior(b, F.planDoor(b));
+      if (!p) continue;
+      for (let k = 0; k <= p.K; k++) {
+        const top = k === p.K;
+        const L = I.planLights(b.rings, top ? null : p.opening, k === 0 ? 0.06 : k * I.FLOOR_H,
+          top ? p.capY : (k + 1) * I.FLOOR_H - 0.25, feed);
+        storeys++;
+        lights += L.length;
+        area += b.area;
+        if (!L.length) unlit++;
+        else if (b.area / L.length > worst) worst = b.area / L.length;
+      }
+    }
+    // b.area is the true shoelace area of rings[0], not a bounding box.
+    // A 40 x 9 m slab rotated 30 deg fills 0.33 of its own box — the shape
+    // class that a box lattice lights at one end and leaves dark at the other.
+    const co = Math.cos(Math.PI / 6);
+    const si = Math.sin(Math.PI / 6);
+    const slab = [[-20, -4.5], [20, -4.5], [20, 4.5], [-20, 4.5], [-20, -4.5]]
+      .map(([x, z]) => [x * co - z * si, x * si + z * co]);
+    const lit = I.planLights([slab], null, 0.06, 3.15, feed);
+    const along = lit.map((L) => L.x * co + L.z * si);
+    return {
+      storeys,
+      unlit,
+      lights,
+      m2PerFixture: Math.round(area / lights),
+      worst,
+      slabFixtures: lit.length,
+      // Projected on the slab's long axis, which is 40 m end to end.
+      slabSpread: Math.round(Math.max(...along) - Math.min(...along)),
+    };
+  });
+  // 400 m2 is the old worst case's neighbourhood rounded down; the fix brought
+  // it to 245. 20 m is half the slab, which is what "lit along its length"
+  // means — the box lattice's fixtures all fell in the middle third.
+  return r.storeys > 500 && r.unlit === 0 && r.worst <= 400 && r.m2PerFixture <= 80 &&
+    r.slabFixtures >= 3 && r.slabSpread >= 20 ? true : r;
+});
+
 await test('step 7 geometry: the emissive channel rides every building, only fixtures emit', async () => {
   const r = await ev(async () => {
     const F = await import('./src/facade.js');
