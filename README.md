@@ -7,10 +7,13 @@ touching the movement or debug plumbing.
 
 The blank canvas got filled in: real OSM footprints (step 2), a cascaded sun
 (step 3), chunk streaming (step 4), detailed facades with **doors you can walk
-through** (step 5), and — the current step — **buildings you can climb**: stacked
-floors, U-turn stairs and railings, with the player's feet riding the same plan
-the geometry is drawn from (step 6). The sections below are kept in build order,
-so each step's measurements stay readable against the step that produced them.
+through** (step 5), **buildings you can climb** — stacked floors, U-turn stairs
+and railings, the player's feet riding the same plan the geometry is drawn from
+(step 6), interiors that are **lit** by their own ceiling fixtures, with falloff
+and a density that survives a real footprint (steps 7–9), and **gravity, jumping
+and falling** (step 10). You can now walk into a building, climb it, and fall off
+the edge of it. The sections below are kept in build order, so each step's
+measurements stay readable against the step that produced them.
 
 ## Run
 
@@ -283,7 +286,26 @@ below) → ~~shadow strategy for a city~~ → **chunk streaming** (done, step 4
 below) → **detailed facades + walk-in doors** (done, step 5 below) → **interior
 verticality** (done, step 6 below) → **interior lighting** (done, step 7 below) → **light falloff** (done, step 8
 below) → **lighting density** (done, step 9 below) → **gravity, jumping and
-falling** (done, step 10 below) → sourced-asset dressing.
+falling** (done, step 10 below) → **the asset pipeline** (next) → sourced-asset
+dressing.
+
+The asset pipeline is next because sourced-asset dressing is not actionable yet,
+and it is worth writing down *why* rather than discovering it mid-step. Three
+blockers, all checked against the repo:
+
+- **No loader is vendored.** `vendor/` holds only `three.core.js` and
+  `three.module.js`. `GLTFLoader` lives in three's `examples/jsm`, which was
+  never vendored, so there is currently no code path in this project that can
+  load a model file at all.
+- **No licence policy exists.** Step 6's limitations cite "the project's
+  no-AI-art rule", and that sentence is the only place the rule appears. It is
+  not defined anywhere, and no asset source is named. A step whose whole premise
+  is *sourced* assets needs the rule written before the first file lands.
+- **No assets have been acquired.** There is nothing to load even with a loader.
+
+So the step is: pick a licence and a source, write the rule down, vendor a
+loader, and prove one model end-to-end through the streaming and collider
+plumbing before any of it is used to dress a room.
 
 ## City groundwork, step 2: the real-block spike
 
@@ -759,8 +781,14 @@ railing block only their own floor) and the support registry's answers.
 - **Descending is sticky, not gravity.** Step off an edge and the feet glide
   down to the next surface instead of falling. It is deterministic and
   fall-proof, which is the right trade until jumping and real gravity land.
+  *(Fixed in step 10, below — and measured there: the same 3.4 m walk-off that
+  here eased down over 18 frames and was still 3.8 cm short of the street,
+  still easing, when sampling stopped, now falls 37 frames at 10.8 m/s and lands
+  exactly on 0.)*
 - **Upper floors are empty rooms.** Furniture is lobby-only for now; dressing
   the storeys (with sourced assets, per the project's no-AI-art rule) is next.
+  *(Still true at step 10. What lands first is the pipeline that rule implies —
+  see the roadmap in step 1 above.)*
 - **Roofs stay unreachable.** The stair stops at the top floor's cap ceiling;
   rooftop access would need a roof door and a parapet walk.
 - **The doorway header closes the entrance from above.** An upper-floor player
