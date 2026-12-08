@@ -5,6 +5,7 @@
   "main": "index.js",
   "scripts": {
     "test": "node scripts/test.js",
+    "test:list": "node scripts/test.js --list",
     "start": "node scripts/serve.js",
     "shot": "node scripts/shot.js",
     "launch": "node scripts/launch.js"

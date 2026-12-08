@@ -207,8 +207,22 @@ A small center crosshair is always on (hidden together with the panel via
 
 ## Tests
 
-`npm test` runs the headless regression suite (`scripts/test.js`) against real
-Chrome: 92 assertions covering movement math (walk/run/diagonal speeds, axis
+The headless regression suite (`scripts/test.js` + `scripts/test/`) drives real
+Chrome. It is split by area, and every group runs on its own:
+
+```sh
+npm test -- collision          # one group
+npm test -- planDoor gravity   # anything matching any filter (OR'd)
+npm run test:list              # what exists
+npm test                       # everything — minutes, so: before committing
+```
+
+Filters are case-insensitive substrings of a group name or a test name. Each
+group starts from a fresh `?ui=0` page with default settings, so a filtered run
+sees exactly what a full run sees. `AGENTS.md` covers the conventions for
+writing them.
+
+89 assertions in 13 groups: movement math (walk/run/diagonal speeds, axis
 directions, yaw-only movement, braking), camera (look signs, pitch clamp,
 sensitivity hotkeys + clamps, FOV kick), collision (head-on stop, wall slide,
 non-penetration invariant, inside-box escape, corridor gap, empty-world
@@ -248,12 +262,25 @@ controls apply and persist — including shadows + sun — pause re-shows it,
 `?ui=0` skips it), console (opens on backquote, typing is inert to the game,
 box/clear/tp/pos/help/js commands, history, Start closes it), UI toggles,
 localStorage persistence, query params, static-server routing and traversal
-safety, the screenshot/perf-recorder endpoints, window resize, a 20-second
-walking soak (fps, steps, heap), and zero uncaught page errors across the
-whole run.
+safety, the screenshot/perf-recorder endpoints, window resize, and zero
+uncaught page errors across the run.
 
 Exits non-zero on any failure. Uses its own server on port 8097
 (`TEST_PORT=…` to change) so it never collides with a dev server.
+
+It asks Chrome for hardware WebGL and prints the renderer it got, because the
+suite is frame-rate bound in places — the streaming build queue drains one chunk
+per frame, and the same Midtown load measures 1.1 s at 60 fps against 20.5 s at
+3 fps on SwiftShader. `TEST_GL=software` forces the rasteriser; it is the
+fallback a machine with no GPU gets whether or not it asks.
+
+What the suite deliberately does **not** measure is speed. There is no fps and
+no heap-growth assertion: headless Chrome renders through SwiftShader, so the
+number describes the machine rather than the code, and it went red on a green
+tree (29 fps against a 30 fps line, and a 20-second soak whose only claim was
+that the heap grew by less than 50 MB). Cost is pinned structurally instead —
+draw calls per frame, triangles per merged mesh, one chunk per building — which
+is the part a regression can actually move.
 
 One instrument bug worth recording, because it cost an afternoon: the corridor
 test walked for a fixed 2 s and asserted the player had cleared a line 0.1 m
@@ -1482,9 +1509,11 @@ src/debug.js        HUD + window.DEBUG API
 scripts/serve.js    zero-dependency static server + save endpoints
 scripts/launch.js   launcher: server + open browser
 scripts/shot.js     headless screenshot/action harness
-scripts/test.js     headless regression suite (npm test)
+scripts/test.js     regression suite runner: filters, --list, reporting
+scripts/test/       one module per test group + the shared harness
 scripts/fetch-block.js  OSM -> block asset, or --tile=N -> tileset
 launch.sh           double-clickable launcher
 vendor/             three.js module build (r187)
 shots/              screenshot/perf/debug-log artifacts + examples
+AGENTS.md           working conventions for agents (tests, commits, style)
 ```

@@ -1,0 +1,151 @@
+# AGENTS.md
+
+Working notes for agents in this repo.
+
+`README.md` is the project's own document: what the world is, in build order,
+with the measurements behind each decision. Read the section you are touching
+before changing it — the numbers there are why the code looks the way it does.
+This file is only the working conventions.
+
+## Shape
+
+- No build step, no bundler, no framework. `index.html` loads `src/main.js` as
+  an ES module and three.js comes from `vendor/` through the import map.
+  **`vendor/` is not ours to edit.**
+- Runtime dependencies: none but vendored three.js. `puppeteer-core` is the only
+  dev dependency, and it drives a Chrome that must already exist on the machine
+  (`CHROME_PATH`, default `/usr/bin/google-chrome`).
+- Two globals carry everything the tests and the panel need:
+  `window.DEBUG` (the documented API, `src/debug.js`) and `window.__dev`
+  (the raw objects — renderer, scene, player, solids, supports, stream, …,
+  wired at the bottom of `src/main.js`). Tests assert through `DEBUG` where it
+  exists and drop to `__dev` only when the API has no handle on the thing.
+- Comments here carry the *why* and a number: a threshold is derived from
+  something (`v^2/2g`, the dt clamp, a measured footprint), not chosen. Keep
+  that up; a comment that only restates the code is noise.
+
+## Running it
+
+```sh
+npm start            # static server on :8080
+npm run launch       # server + opens your browser
+LAUNCH_NO_OPEN=1 npm start   # remote/CI
+node scripts/shot.js --help  # headless screenshot/action harness
+node scripts/fetch-block.js  # the OSM -> assets/blocks/ pipeline
+```
+
+## Tests
+
+Headless Chrome against the real page. The suite is split by area under
+`scripts/test/`, one module per group, and **every group runs on its own**:
+
+```sh
+npm test -- collision          # one group
+npm test -- planDoor gravity   # anything matching any filter (OR'd)
+npm test -- braking            # one test, by name
+npm run test:list              # what exists
+npm test                       # everything — only before committing
+```
+
+Filters are case-insensitive substrings of a group name or a test name; run
+`npm run test:list` to see what matches.
+
+**Do not run the full suite on every iteration.** Run the group you touched, or
+the single test that is failing, and save `npm test` for the commit gate. The
+whole suite is under a minute on a GPU; a single test is ~2 s, most of which is
+starting Chrome.
+
+### Groups
+
+Timings are test time from a full run on an RTX 4080 SUPER; add ~0.3 s of page
+reload per group you select.
+
+| Group | Covers | ~ |
+| --- | --- | --- |
+| `movement` | speeds, directions, braking (`src/player.js`) | 11 s |
+| `camera` | look signs, pitch clamp, sens hotkeys, FOV kick | 3 s |
+| `collision` | boxes: stop, slide, non-penetration, gaps | 9 s |
+| `city` | OSM data path: frame, heights, prisms, `planDoor`, facade geometry | 2 s |
+| `stream` | chunk residency, eviction, build budget, walk-in, tile errors | 11 s |
+| `interior` | floors, U-turn stair, supports, gravity, vertical resolve | <1 s |
+| `interior-light` | fixture/pool planning, the `emis` channel, light A/B | <1 s |
+| `shadows` | cascaded sun rig, shadow toggles, `light` console group | <1 s |
+| `ui` | HUD/grid hotkeys, footsteps, draw-call budget, resize | 4 s |
+| `persistence` | localStorage settings, query params | 1 s |
+| `server` | static routing, traversal guard, screenshot + perf writes | 1 s |
+| `menu` | title menu, settings pane, pointer-lock dance | 2 s |
+| `console` | the in-page developer console | 1 s |
+
+`movement` and `collision` are the slow ones per test because they measure real
+walking: they hold a key and wait on the render loop, and the sleeps are the
+assertion. Everything else is either a pure computation or one page round trip.
+
+### The renderer
+
+The harness asks for hardware WebGL (`--use-gl=angle --use-angle=gl`) and falls
+back to SwiftShader only if the machine has no GPU, or if `TEST_GL=software` is
+set. It prints the renderer it got on the first line of every run:
+
+```
+chrome: ANGLE (NVIDIA Corporation, NVIDIA GeForce RTX 4080 SUPER/PCIe/SSE2, OpenGL ES 3.2)
+```
+
+Check that line before believing a slow run. Headless Chrome does **not** pick
+the GPU on its own — it falls back to SwiftShader even on a machine with a card —
+and the difference is not small, because the streaming tests are frame-rate
+bound (the build queue drains one chunk per frame):
+
+| Midtown tileset load | SwiftShader | GPU |
+| --- | --- | --- |
+| `DEBUG.loadCity()` | 20.5 s | 1.1 s |
+| frame rate with the city resident | 3 fps | 60 fps |
+| one console keystroke burst | ~8 s | 0.2 s |
+
+The same suite measured 5 m 35 s on the software rasteriser and 47 s on the GPU.
+
+### Writing tests
+
+- A test returns `true` to pass, or **the evidence** to fail — the measured
+  value, the object that shows which clause broke. Never a bare `false`.
+- Groups are independent. `harness.reset()` reloads the page with `?ui=0` and
+  puts every setting back before each group runs, so a filtered run sees what a
+  full run sees. If your test needs a specific world, build it inside the test
+  and clean up after it (`DEBUG.clearSolids()`, `clearBlock()`, `clearCity()`).
+- Two ways to advance time, and the difference matters:
+  - **Real frames** (`await sleep(ms)`) for anything measuring speed or feel.
+    Headless rAF runs at a few fps and `dt` is clamped, so a loaded machine
+    loses simulated time instead of making up for it — poll for the condition
+    rather than asserting a distance after a fixed wait (the corridor test
+    explains this at length).
+  - **Manual stepping** (`P.update(1/60, supports)` in a loop) for anything
+    that must be deterministic — the stair climbs, gravity, the walk-in.
+- **No wall-clock performance assertions.** There is no fps or heap-growth test
+  any more: headless Chrome renders through SwiftShader, so the number is a
+  property of the machine, not of the code, and it failed on a green tree. The
+  structural cost is what gets pinned — draw calls per frame, triangle counts,
+  one chunk per building, one draw call per merged mesh.
+- Adding a test: put it in the module for its area. Adding a group: write
+  `scripts/test/<name>.js` exporting `{ group, define }` and add it to `GROUPS`
+  in `scripts/test.js`. `define(t)` gets `{ test, page, ev, sleep, ready, BASE }`.
+
+## Committing
+
+- `npm test` first, and it has to be green. Report failures honestly rather
+  than committing over them.
+- Subject lines follow the repo's history: `Step N: <what and why>`, or
+  `README: <what>`. The body explains the reasoning and the measurements — what
+  was measured before, what the change makes it, and what was ruled out. Several
+  paragraphs is normal here; a one-liner loses the reason.
+- `shots/` artifacts and the Overpass cache are gitignored. The committed block
+  assets under `assets/blocks/` are the ones the game reads — regenerate them
+  with `scripts/fetch-block.js`, don't hand-edit.
+
+## Known flakiness
+
+- Anything that walks for a fixed number of seconds is sensitive to machine
+  load. If one fails, re-run it alone before believing it. The suite is not
+  immune to a busy machine; it is only immune to the *renderer* being slow.
+- On the SwiftShader fallback the `stream` group's `console: chunk and city
+  command group` is the one that goes red: 51 chunks at one-per-frame against a
+  3 fps page. Its wait is bounded at 60 s for that reason. On a GPU it takes
+  1.6 s and the ceiling is never approached.
