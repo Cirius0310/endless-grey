@@ -148,6 +148,7 @@ Shadows on/off and sun elevation persist to localStorage with the rest.
 | Click            | pointer-lock mouse look         |
 | WASD / arrows    | walk (2.5 m/s)                  |
 | Shift            | run (5.5 m/s)                   |
+| Space            | jump (0.59 m rise)              |
 | F3               | toggle debug HUD                |
 | G                | toggle ground grid              |
 | M                | mute / unmute footsteps         |
@@ -168,6 +169,14 @@ A small center crosshair is always on (hidden together with the panel via
   looped. Tempo follows your stride, character shifts when running. `M` mutes;
   the AudioContext starts on the first click/keypress (autoplay policy).
 - Sprinting eases the FOV from 75° to 79° and back (`fovRunKick`).
+- **Gravity, jumping and falling** (step 10). `Space` gives a 0.59 m rise at
+  18 m/s² — just over `SUPPORT_STEP_UP`, so a ledge you cannot walk onto you can
+  jump onto. Walk off an edge and you fall; the landing is exact because the
+  support query is asked from where the frame *started*, so a floor crossed
+  mid-frame is still caught. A drop under 0.35 m is a step, not a fall, which is
+  what lets you walk down a flight of 0.17 m risers instead of being pinned to
+  the top of it. Head bob and footstep audio stop in the air; landings get their
+  own thud, scaled by impact speed.
 - Settings (sensitivity, head bob, mute) persist in localStorage.
 - Velocity uses frame-rate-independent exponential smoothing: snappy start,
   firmer braking (2x accel), no ice-skating.
@@ -196,7 +205,7 @@ A small center crosshair is always on (hidden together with the panel via
 ## Tests
 
 `npm test` runs the headless regression suite (`scripts/test.js`) against real
-Chrome: 89 assertions covering movement math (walk/run/diagonal speeds, axis
+Chrome: 92 assertions covering movement math (walk/run/diagonal speeds, axis
 directions, yaw-only movement, braking), camera (look signs, pitch clamp,
 sensitivity hotkeys + clamps, FOV kick), collision (head-on stop, wall slide,
 non-penetration invariant, inside-box escape, corridor gap, empty-world
@@ -222,6 +231,10 @@ landing on the exact colour of the floor it sits on — read back out of the
 geometry so the tint and the ramp cannot drift apart), **lighting density** (every
 storey of the real asset lit, none sparser than 400 m² per fixture, and a rotated
 slab lit along its length — the assertions the old bounding-box lattice fails),
+**gravity** (a jump rising 0.589 m and landing on the exact height it left from,
+a walk off a 3.4 m deck landing exactly on the apron below at over 9 m/s, a 30 m
+drop reaching terminal velocity and *still* landing exactly, and ten 0.17 m
+risers walked down without a single airborne frame),
 lighting/shadows (sun casts, ground + boxes receive/cast, shadow
 toggle, map-size clamp, sun direction, `light` console group, draw-call budget
 with the shadow pass), chunk streaming (grid consistency, one-chunk-per-
@@ -237,8 +250,16 @@ walking soak (fps, steps, heap), and zero uncaught page errors across the
 whole run.
 
 Exits non-zero on any failure. Uses its own server on port 8097
-(`TEST_PORT=…` to change) so it never collides with a dev server. Verified
-green on consecutive runs.
+(`TEST_PORT=…` to change) so it never collides with a dev server.
+
+One instrument bug worth recording, because it cost an afternoon: the corridor
+test walked for a fixed 2 s and asserted the player had cleared a line 0.1 m
+ahead of where 2 s of walking lands. Since `dt` is clamped at 50 ms, a loaded
+machine *loses* simulated time instead of catching up, so the test failed about
+one run in three — on the tree before step 10 as often as after (`-1.27` and
+`-1.40` against a `-1.5` line). It now waits for the crossing up to 6 s. The
+2-second distance is still measured, by the empty-world baseline test next to
+it, which is where it belongs.
 
 ## Solids (city groundwork, step 1)
 
@@ -261,7 +282,8 @@ Next city steps, in order: ~~instancing pipeline~~ → **real-block spike** (don
 below) → ~~shadow strategy for a city~~ → **chunk streaming** (done, step 4
 below) → **detailed facades + walk-in doors** (done, step 5 below) → **interior
 verticality** (done, step 6 below) → **interior lighting** (done, step 7 below) → **light falloff** (done, step 8
-below) → **lighting density** (done, step 9 below) → sourced-asset dressing.
+below) → **lighting density** (done, step 9 below) → **gravity, jumping and
+falling** (done, step 10 below) → sourced-asset dressing.
 
 ## City groundwork, step 2: the real-block spike
 
@@ -1164,6 +1186,181 @@ The suite pins the density, not just the presence: a new test walks every
 storey of the real asset and requires zero unlit storeys, no storey sparser than
 400 m² per fixture, and a rotated slab lit along at least half its length. It
 fails against the old planner on four separate assertions.
+
+## Step 10: gravity, jumping and falling
+
+Step 6 made interiors climbable and, in the same edit, made descending sticky:
+the feet eased toward whatever the support registry answered **in both
+directions**, at the same rate. Walk off a slab and you were quietly lowered to
+the street over half a second, never airborne, never landing anywhere. Four
+steps later, in a six-storey building with a U-turn stair, that is not a
+limitation — it is the whole vertical experience being wrong.
+
+The fix is a state machine, not a bigger easing rate.
+
+### Grounded and airborne are different questions
+
+`src/player.js` now keeps `grounded`, `vy` and a coyote timer alongside
+`groundY`, and `_vertical` splits on `grounded`:
+
+- **Grounded** — one query decides everything.
+- **Airborne** — gravity owns `groundY` until a surface catches it.
+
+The interesting part is that the grounded branch needs only *one* query, and
+that falls out of the reach window rather than being an optimisation. The query
+is `supports.query(x, z, groundY + CONTACT_EPS, SUPPORT_STEP_UP)` — the highest
+walkable surface at or below `groundY + CONTACT_EPS + SUPPORT_STEP_UP`:
+
+- If the answer is **above** the feet, something was found in the reach window,
+  so it is a riser to climb.
+- If the answer is **at or below** the feet, nothing above the feet was found at
+  all — which means the reach window's candidate set contained no member higher
+  than `groundY`. The underfoot set is a subset of it and contains the
+  underfoot maximum itself, so the max over the superset can be neither smaller
+  than the underfoot max nor larger. It is *equal*. The same number answers both
+  questions.
+
+That is why `supports.js` grew no second method. The registry still has exactly
+one query; the caller reasons about the sign of the answer.
+
+### The thresholds are derived, not felt
+
+| Constant     | Value  | Derived from                                                          |
+| ------------ | ------ | --------------------------------------------------------------------- |
+| `gravity`    | 18 m/s²| ~2× Earth, so a drop reads as a drop rather than a drift              |
+| `jumpSpeed`  | 4.6 m/s| `v²/2g` = **0.589 m** of rise — just over `SUPPORT_STEP_UP` (0.55 m)  |
+| `terminalFall`| 28 m/s| `28 × 0.05` = 1.4 m worst frame step, against 3.4 m floor plates      |
+| `STEP_DOWN`  | 0.35 m | the 0.17 m stair riser, times ~2 — below it, every step is an edge     |
+| `CONTACT_EPS`| 0.02 m | slack so a surface the feet rest on is never read as "just left"       |
+| `COYOTE`     | 0.12 s | leaving an edge and pressing Space 50 ms later is not a wasted input   |
+
+`terminalFall` is the one worth spelling out, because it is the anti-tunnelling
+guarantee and it is a *consequence* of a clamp that exists for an unrelated
+reason. `main.js` clamps `dt` to 50 ms, so the fastest the feet can move in one
+frame is `terminalFall × 0.05` = 1.4 m. Floor plates are 3.4 m apart. No fall can
+step over a floor it should have landed on. Treads are only 0.17 m apart, so a
+hard fall can land a tread or two low — at 28 m/s that is invisible.
+
+### The landing is measured from where the frame started
+
+```js
+const next = this.groundY + this.vy * dt;
+if (this.vy < 0) {
+  const over = supports.query(this.position.x, this.position.z, this.groundY, 0);
+  if (next <= over) { /* land exactly on `over` */ }
+}
+```
+
+The query's reach is `groundY` — the height the frame *began* at — not `next`.
+By the time `next` is computed the feet are already below a floor they crossed
+during the frame, so querying from `next` would miss it. Querying from the start
+height keeps it a candidate, and the landing snaps to it exactly. That is the
+difference between "lands on the first surface it met" and "lands one floor
+down", and it is why the 30 m drop test can assert an exact landing at 0.
+
+Two smaller decisions in the same block:
+
+- **The jump is edge-triggered** via `_jumpHeld`, so it fires on the press and
+  not on the hold. Space left down through a landing must not become an
+  automatic bounce.
+- **No input buffering.** A jump that was refused is dropped, not queued to fire
+  on touchdown. A walking sim has no reason to launch you the instant you land.
+
+### What cannot be jumped
+
+`ySpan()` is feet-to-just-above-head and rises with the body, so the span
+correctly moves up during a jump — which means a 0.9 m railing still cannot be
+jumped over from either side. And a jump cannot reach a doorway header:
+`DOOR_MIN_HEIGHT = 4.0` gives `doorH = min(2.6, H − 1.1) = 2.6 m`, and the peak
+of a jump puts the head at 0.59 + 1.8 = **2.39 m**. The two rules that make
+interiors walkable in step 6 are both untouched by this step.
+
+Head bob freezes in the air (amplitude fades to zero, phase holds), so the
+camera stops pumping as though the player were still walking. Footsteps stop
+with it. Landings get their own sound — `audio.land(impact)` scales a low-passed
+noise burst and a sine thud by impact speed, from a soft 3.2 m/s tap to a hard
+landing at 12+.
+
+### What it measured
+
+All from the suite, which drives `P.update(1/60, S)` directly against a real
+`Supports` registry — no renderer, so the numbers are the physics and not a
+frame-time sample of it:
+
+| Case                              | Predicted      | Measured                        |
+| --------------------------------- | -------------- | ------------------------------- |
+| Jump rise (`v²/2g`)               | 0.589 m        | **0.589 m**                     |
+| Jump air time (`2v/g`)            | 0.511 s        | **0.511 s** (asserted 0.42–0.62)|
+| Launch `vy`                       | 4.6 m/s        | **4.6 m/s**                     |
+| Landing after a jump              | exact          | `groundY === 0.06`, `vy === 0`  |
+| Walk off a 3.4 m deck (`√(2gh)`)  | 11.06 m/s      | **10.8 m/s**, feet leave at x = 5.01 |
+| Flight time for that drop         | 0.616 s        | **0.617 s** (37 frames)         |
+| Landing off that deck             | exact          | `groundY === 0`, grounded       |
+| 30 m drop                         | clamps at 28   | terminal reached, lands exactly at 0 |
+| Ten 0.17 m risers, 10 m of going  | never airborne | **0 airborne frames**, ends grounded at y < 0.05 |
+
+The 10.8 rather than 11.06 is the landing rule working: the touchdown fires on
+the frame the feet *cross* the surface, one frame before the speed the closed
+form predicts.
+
+### The baseline this replaced, measured
+
+The same 3.4 m walk-off, run against the pre-step-10 build in a separate
+worktree so both numbers come from the same machine and the same scene:
+
+| | step 6 (easing) | step 10 (gravity) |
+| --- | --- | --- |
+| `player.grounded` exists | **no** | yes |
+| `player.onLand` exists | **no** | yes |
+| Airborne frames | not representable | **37** |
+| Time to cover 3.4 m | 18 frames (0.30 s), asymptotic | 37 frames (0.617 s), ballistic |
+| Where the feet end up | **0.038 m and still easing** | **exactly 0, `vy === 0`** |
+| Landing event | none possible | one, at 10.8 m/s |
+
+Step 6 did not make the fall smaller. It made it not happen: there was no state
+in which the player was in the air, so there was nothing to land *from*. The
+easing approached the street asymptotically and was still 3.8 cm above it when
+the sample stopped.
+
+### Verifying the tests verify
+
+A green suite proves nothing on its own, so both directions of `STEP_DOWN` were
+mutated and shown to fail:
+
+- `STEP_DOWN = 0.05` (below the 0.17 m riser) → the descent test fails with
+  `{"fell":80,"endY":0,"grounded":true,"x":-12.84}` — 80 airborne frames out of
+  300, the stutter-fall down the player's own staircase. 91/92.
+- `STEP_DOWN = 100` (unreachable) → the fall test fails. Run against the same
+  scene, the mutant never leaves the deck at all:
+  `{"airborneFrames":0,"landings":0,"fallRate":0,"leftDeckAtX":null,"frames":400}`.
+  The feet still slide down to the street by easing — which is precisely the
+  step-6 pathology — but `leftDeckAtX` stays `null`, so the test's
+  `|leftX − 5| < 0.15` cannot hold. Both bounds of the constant are pinned.
+
+Both mutants were run after the work was committed and restored with
+`git checkout -- src/player.js`, verified by an empty `git diff`.
+
+### Known limitations
+
+- **No crouch, no prone.** `ySpan()` is a fixed 1.8 m, so nothing shorter than
+  that is passable even if a future step builds it.
+- **No ceiling collision.** The support registry only answers "what is below
+  me", and nothing tests the head against a slab above. With 3.4 m floor plates
+  and a 0.59 m jump the head tops out at 2.39 m, so there is nothing to hit
+  today; a lower ceiling would need a downward query this engine does not make.
+- **No fall damage, no landing roll.** `onLand(impact)` exists and is wired to
+  audio only; the impact number is available to gameplay and currently is not
+  used by any of it.
+- **Jump is fixed-height.** No variable jump height from how long Space is
+  held, which is a deliberate omission — the hold is deliberately ignored
+  elsewhere (`_jumpHeld`), so making it meaningful would contradict that.
+- **A fall can land a tread or two low.** Inherent to the 0.17 m tread pitch
+  versus a 1.4 m worst-case frame step. Correcting it would mean subdividing the
+  fall along Y, which the 3.4 m floor plates do not require.
+- **Coyote time after a jump is zeroed, as it should be**, but the coyote timer
+  is only reset on a grounded frame — so a long fall that lands on nothing
+  (there is always the street, so this cannot happen today) would keep a stale
+  grace window.
 
 ## In-page panel (bottom right)
 

@@ -70,6 +70,7 @@ if (saved.muted != null) audio.setMuted(saved.muted);
 if (saved.shadows != null) lighting.setShadows(saved.shadows);
 if (saved.sunAz != null || saved.sunEl != null) lighting.setSun(saved.sunAz, saved.sunEl);
 player.onStep = (running) => audio.footstep(running);
+player.onLand = (impact) => audio.land(impact);
 // AudioContext can only start after a user gesture (autoplay policy).
 document.addEventListener('pointerdown', () => audio.ensureAudio());
 document.addEventListener('keydown', () => audio.ensureAudio());

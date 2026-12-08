@@ -44,6 +44,9 @@ export function createDebug({ renderer, player, world, solids, supports, lightin
           z: round(player.position.z),
         },
         ground: round(player.groundY),
+        // Feet-vs-ground state: `grounded` false means gravity owns the feet.
+        grounded: player.grounded,
+        vy: round(player.vy, 2),
         supports: supports ? supports.count : 0,
         speed: round(player.speed, 2),
         running: player.running,
@@ -306,6 +309,12 @@ export function createDebug({ renderer, player, world, solids, supports, lightin
       `FPS ${s.fps}  (${s.frameMs} ms)   calls ${s.drawCalls}  tris ${s.triangles}`,
       `pos ${s.position.x}, ${s.position.y}, ${s.position.z}   yaw ${s.yawDeg}°  pitch ${s.pitchDeg}°`,
       `speed ${s.speed} m/s ${s.running ? 'RUN' : 'walk'}   fov ${s.fov}   steps ${s.steps}`,
+      // Airborne is worth seeing: it is the state with no surface under it, and
+      // the rate is the only way to tell a jump from a stuck frame. The sign is
+      // carried by the word, so the figure is a magnitude either way.
+      `feet ${s.ground} m ${
+        s.grounded ? 'grounded' : `${s.vy > 0 ? 'rising' : 'falling'} ${Math.abs(s.vy)} m/s`
+      }`,
       `bob ${s.headBob ? 'on' : 'off'}  grid ${s.grid ? 'on' : 'off'}  snd ${s.muted ? 'off' : 'on'}  grain x${s.grain}`,
       `walk ${s.walkSpeed} m/s  run ${s.runSpeed} m/s  sens x${s.sensMult}   G grid, M mute, F3 hud`,
     ];

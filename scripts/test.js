@@ -237,8 +237,18 @@ await test('walk through a corridor gap between two boxes', async () => {
     __dev.solids.addBox(3, 0, 4, 2, 3);  // x  1..5
     DEBUG.teleport(0, 3); DEBUG.look(0, 0); DEBUG.press('KeyW');
   });
-  await sleep(2000);
-  const z = await ev(() => __dev.player.position.z);
+  // Wait for the crossing rather than for a fixed 2 s. The walk covers ~4.8 m
+  // in 2 s, which clears the -1.5 line by about 0.1 m — less than one slow
+  // batch of frames, and `dt` is clamped, so a loaded machine loses simulated
+  // time rather than making up for it. This flaked ~1 run in 3 on both sides of
+  // step 10, which is a property of the instrument, not of the corridor. The
+  // 2-second distance itself is pinned by the empty-world baseline below, so
+  // nothing is given up by not timing this one.
+  let z = 99;
+  for (let i = 0; i < 20 && z > -1.5; i++) {
+    await sleep(300);
+    z = await ev(() => __dev.player.position.z);
+  }
   await ev(() => DEBUG.releaseAll());
   await sleep(400);
   await ev(() => DEBUG.clearSolids());
@@ -1054,6 +1064,159 @@ await test('stairs: complete the U-turn onto the first slab', async () => {
     Math.abs(r.support - 3.4) < 0.15
     ? true
     : r;
+});
+
+await test('gravity: a jump rises, peaks and lands back on the same floor', async () => {
+  const r = await ev(async () => {
+    const P = __dev.player;
+    const S = __dev.supports;
+    __dev.solids.clear();
+    S.clear();
+    S.addBuilding({
+      tag: 'g',
+      outer: [[-20, -20], [20, -20], [20, 20], [-20, 20], [-20, -20]],
+      lobbyY: 0.06,
+    });
+    P.teleport(0, 0);
+    P.setGround(0.06);
+    P.press('Space', true);
+    let peak = 0.06;
+    let airFrames = 0;
+    let maxVy = 0;
+    for (let i = 0; i < 180; i++) {
+      P.update(1 / 60, S);
+      if (P.groundY > peak) peak = P.groundY;
+      if (P.vy > maxVy) maxVy = P.vy;
+      if (!P.grounded) airFrames++;
+    }
+    P.press('Space', false);
+    P.releaseAll();
+    const out = {
+      rise: +(peak - 0.06).toFixed(3),
+      airSeconds: +(airFrames / 60).toFixed(3),
+      launchVy: +maxVy.toFixed(2),
+      landed: P.grounded,
+      endY: +P.groundY.toFixed(3),
+      vy: P.vy,
+    };
+    P.teleport(0, 0);
+    P.setLook(0, 0);
+    return out;
+  });
+  // v^2/2g and 2v/g for v = 4.6, g = 18: 0.589 m and 0.511 s. Asserting both is
+  // the point — they are the tuning, and a latched jump key (Space held through
+  // the landing bouncing again) or a forgotten gravity shows up here first.
+  return Math.abs(r.rise - 0.589) < 0.07 && r.airSeconds > 0.42 && r.airSeconds < 0.62 &&
+    Math.abs(r.launchVy - 4.6) < 0.4 && r.landed && r.endY === 0.06 && r.vy === 0 ? true : r;
+});
+
+await test('gravity: an edge is a fall, a landing is exact, and a fast one does not tunnel', async () => {
+  const r = await ev(async () => {
+    const P = __dev.player;
+    const S = __dev.supports;
+    __dev.solids.clear();
+    S.clear();
+    // A 10 x 10 deck at 3.4 m over a street-level apron. The apron is the floor
+    // of last resort, so the deck's edge is the only thing that can end.
+    S.addBuilding({
+      tag: 'apron',
+      outer: [[-40, -40], [40, -40], [40, 40], [-40, 40], [-40, -40]],
+      lobbyY: 0,
+    });
+    S.addBuilding({
+      tag: 'deck',
+      outer: [[-5, -5], [5, -5], [5, 5], [-5, 5], [-5, -5]],
+      lobbyY: 3.4,
+    });
+
+    // Walk off the deck at walking pace.
+    P.teleport(0, 0);
+    P.setGround(3.4);
+    P.setLook(Math.atan2(-1, 0), 0); // +X
+    P.press('KeyW', true);
+    let leftX = null;
+    let minVy = 0;
+    for (let i = 0; i < 400; i++) {
+      P.update(1 / 60, S);
+      if (P.vy < minVy) minVy = P.vy;
+      if (!P.grounded && leftX === null) leftX = P.position.x;
+      if (leftX !== null && P.grounded) break;
+    }
+    P.press('KeyW', false);
+    const walkOff = {
+      leftX: leftX === null ? null : +leftX.toFixed(3),
+      landY: +P.groundY.toFixed(3),
+      grounded: P.grounded,
+      impact: +(-minVy).toFixed(2),
+    };
+
+    // Drop from 30 m: far past terminal, so this also pins the clamp and the
+    // fact that a 1.4 m worst-case frame still cannot step over the apron.
+    P.teleport(20, 20);
+    P.setGround(30);
+    P.grounded = false;
+    let floorVy = 0;
+    for (let i = 0; i < 600; i++) {
+      P.update(1 / 60, S);
+      if (P.vy < floorVy) floorVy = P.vy;
+      if (P.grounded && i > 5) break;
+    }
+    const drop = {
+      landY: +P.groundY.toFixed(3),
+      grounded: P.grounded,
+      terminal: P.cfg.terminalFall,
+      reachedTerminal: -floorVy >= P.cfg.terminalFall - 0.01,
+    };
+    P.releaseAll();
+    P.teleport(0, 0);
+    P.setLook(0, 0);
+    return { walkOff, drop };
+  });
+  // sqrt(2*18*3.4) = 11.06 m/s off the deck — clearly a fall, where step 6
+  // would have eased the same 3.4 m down in half a second without ever being
+  // airborne. And the 30 m drop must clamp and still land exactly on 0.
+  return Math.abs(r.walkOff.leftX - 5) < 0.15 && r.walkOff.landY === 0 && r.walkOff.grounded &&
+    r.walkOff.impact > 9 && r.drop.landY === 0 && r.drop.grounded && r.drop.reachedTerminal
+    ? true
+    : r;
+});
+
+await test('gravity: a descending flight is steps, not a run of falls', async () => {
+  const r = await ev(async () => {
+    const P = __dev.player;
+    const S = __dev.supports;
+    __dev.solids.clear();
+    S.clear();
+    // Ten 0.17 m risers descending along -X, 1 m going each. STEP_DOWN must
+    // exceed the riser, or every step of a descent reads as walking off an edge
+    // and the player stutter-falls down their own staircase.
+    const t = [];
+    for (let i = 0; i < 10; i++) t.push(-(i + 1), -1.5, -i, 1.5, (10 - i) * 0.17);
+    S.addBuilding({
+      tag: 'stair',
+      outer: [[-13, -4], [2, -4], [2, 4], [-13, 4], [-13, -4]],
+      lobbyY: 0,
+      treads: new Float64Array(t),
+    });
+    P.teleport(-0.5, 0);
+    P.setGround(1.7);
+    P.setLook(Math.atan2(1, 0), 0); // -X, downhill
+    P.press('KeyW', true);
+    let fell = 0;
+    for (let i = 0; i < 300; i++) {
+      P.update(1 / 60, S);
+      if (!P.grounded) fell++;
+    }
+    P.press('KeyW', false);
+    const out = { fell, endY: +P.groundY.toFixed(3), grounded: P.grounded, x: +P.position.x.toFixed(2) };
+    P.releaseAll();
+    P.teleport(0, 0);
+    P.setLook(0, 0);
+    return out;
+  });
+  // Never airborne, and down at the bottom: 1.7 m of risers over 10 m of going,
+  // walked at 2.5 m/s, is four seconds.
+  return r.fell === 0 && r.grounded && r.endY < 0.05 && r.x < -9 ? true : r;
 });
 
 await test('vertical resolve: the door header and railings ignore the wrong floor', async () => {

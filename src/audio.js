@@ -1,5 +1,5 @@
 /**
- * Procedural footstep audio — no asset files.
+ * Procedural footstep and landing audio — no asset files.
  * Each step is a low-passed white-noise burst (the scuff) plus a short sine
  * thud (the body), with per-step randomisation so repeats don't sound robotic.
  * The AudioContext is created lazily on the first user gesture (autoplay
@@ -57,6 +57,45 @@ export function footstep(running) {
   osc.connect(og).connect(master);
   osc.start(t);
   osc.stop(t + 0.1);
+}
+
+/**
+ * A landing. `impact` is the closing speed in m/s: a step off a kerb barely
+ * registers, a drop down a stairwell is a real thud. Above roughly walking
+ * speed the scuff is replaced by a deeper, longer body hit, because landing
+ * hard is not the same event as stepping.
+ */
+export function land(impact) {
+  if (!ctx || muted || ctx.state !== 'running') return;
+  const t = ctx.currentTime;
+  const hard = Math.min(1, Math.max(0, (impact - 3.2) / 9));
+  const peak = (0.3 + 0.55 * hard) * (0.9 + Math.random() * 0.2);
+
+  const src = ctx.createBufferSource();
+  src.buffer = noiseBuf;
+  src.playbackRate.value = 0.55 - 0.2 * hard + Math.random() * 0.1;
+  const filter = ctx.createBiquadFilter();
+  filter.type = 'lowpass';
+  filter.frequency.value = (620 - 260 * hard) * (0.9 + Math.random() * 0.2);
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(peak, t + 0.006);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + 0.1 + 0.12 * hard);
+  src.connect(filter).connect(g).connect(master);
+  src.start(t);
+  src.stop(t + 0.25);
+
+  const osc = ctx.createOscillator();
+  osc.type = 'sine';
+  const f0 = 84 - 34 * hard;
+  osc.frequency.setValueAtTime(f0, t);
+  osc.frequency.exponentialRampToValueAtTime(34, t + 0.1 + 0.08 * hard);
+  const og = ctx.createGain();
+  og.gain.setValueAtTime(peak * 0.75, t);
+  og.gain.exponentialRampToValueAtTime(0.0001, t + 0.12 + 0.12 * hard);
+  osc.connect(og).connect(master);
+  osc.start(t);
+  osc.stop(t + 0.3);
 }
 
 export function setMuted(m) {
