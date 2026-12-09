@@ -24,6 +24,7 @@ const MIME = {
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
   '.wasm': 'application/wasm',
+  '.glb': 'model/gltf-binary',
 };
 
 createServer(async (req, res) => {

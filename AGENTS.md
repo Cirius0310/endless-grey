@@ -11,7 +11,14 @@ This file is only the working conventions.
 
 - No build step, no bundler, no framework. `index.html` loads `src/main.js` as
   an ES module and three.js comes from `vendor/` through the import map.
-  **`vendor/` is not ours to edit.**
+  **`vendor/` is not ours to edit.** The one exception is *adding* to it:
+  `vendor/three/addons/` holds `GLTFLoader` and the two modules it imports
+  (`BufferGeometryUtils`, `SkeletonUtils`) verbatim at r187. Verbatim means
+  verbatim — a fix belongs in a version bump, not in an edit. Nothing else from
+  three's `examples/jsm` is vendored, and the acquired models need nothing
+  else: the only glTF extension across all 305 files is `KHR_texture_transform`,
+  which `GLTFLoader` handles natively, so there is no Draco/meshopt/KTX2 decoder
+  to add.
 - Runtime dependencies: none but vendored three.js. `puppeteer-core` is the only
   dev dependency, and it drives a Chrome that must already exist on the machine
   (`CHROME_PATH`, default `/usr/bin/google-chrome`).
@@ -32,6 +39,8 @@ npm run launch       # server + opens your browser
 LAUNCH_NO_OPEN=1 npm start   # remote/CI
 node scripts/shot.js --help  # headless screenshot/action harness
 node scripts/fetch-block.js  # the OSM -> assets/blocks/ pipeline
+node scripts/fetch-assets.js # CC0 models -> assets/models/ (gitignored)
+node scripts/measure-props.js [filter]  # GLB bounds in file units, no browser
 ```
 
 ## Tests
@@ -69,8 +78,9 @@ reload per group you select.
 | `stream` | chunk residency, eviction, build budget, walk-in, tile errors | 11 s |
 | `interior` | floors, U-turn stair, supports, gravity, vertical resolve | <1 s |
 | `interior-light` | fixture/pool planning, the `emis` channel, light A/B | <1 s |
+| `props` | GLB loader: decode, scale, seating, collider, parse cache | 3 s |
 | `shadows` | cascaded sun rig, shadow toggles, `light` console group | <1 s |
-| `ui` | HUD/grid hotkeys, footsteps, draw-call budget, resize | 4 s |
+| `ui` | HUD/grid hotkeys, footsteps, resize | 1 s |
 | `persistence` | localStorage settings, query params | 1 s |
 | `server` | static routing, traversal guard, screenshot + perf writes | 1 s |
 | `menu` | title menu, settings pane, pointer-lock dance | 2 s |
@@ -122,8 +132,22 @@ The same suite measured 5 m 35 s on the software rasteriser and 47 s on the GPU.
 - **No wall-clock performance assertions.** There is no fps or heap-growth test
   any more: headless Chrome renders through SwiftShader, so the number is a
   property of the machine, not of the code, and it failed on a green tree. The
-  structural cost is what gets pinned — draw calls per frame, triangle counts,
-  one chunk per building, one draw call per merged mesh.
+  structural cost is what gets pinned — triangle counts, one chunk per building,
+  one draw call per merged mesh.
+- **Do not put a ceiling on total draw calls.** The `ui` group's `<=2 / <=3 / <=6`
+  budget was removed in step 11. It measured the empty world, not the pipeline,
+  so the first sourced prop broke it with nothing having regressed — a textured
+  prop brings its own material and can never merge into the city's Lambert
+  buffer (`src/merge.js`), so it is one draw call by construction. Pin the
+  structural claim instead, where it is actually true: the block merges to one
+  draw call, one mesh per chunk. `DEBUG.stats().drawCalls` still reports the
+  number; it is measured, not asserted.
+- **A test that needs a model file uses `assets/testfix/`, not `assets/models/`.**
+  `assets/models/` is gitignored (31.6 MB, re-downloadable via
+  `scripts/fetch-assets.js`), so anything asserted against it cannot run on a
+  fresh checkout. The two committed fixtures there — a cone and a road sign that
+  sinks below y=0 in its own file — cover decode, texture path, scale, seating
+  and collision.
 - Adding a test: put it in the module for its area. Adding a group: write
   `scripts/test/<name>.js` exporting `{ group, define }` and add it to `GROUPS`
   in `scripts/test.js`. `define(t)` gets `{ test, page, ev, sleep, ready, BASE }`.

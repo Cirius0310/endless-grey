@@ -1,7 +1,18 @@
 /**
- * Page-level plumbing: the HUD and grid hotkeys, the footstep counter, the
- * draw-call budget (the structural half of the perf story — how many passes a
- * frame costs, not how fast the machine runs them) and the resize path.
+ * Page-level plumbing: the HUD and grid hotkeys, the footstep counter and the
+ * resize path.
+ *
+ * The draw-call budget that used to live here is gone. It pinned the empty
+ * world at <=2 / <=3 / <=6 draws, which was a real measurement of the grey city
+ * — one merged chunk mesh, the ground, the sky — but it was a ceiling on the
+ * scene rather than on the pipeline, and sourced props (step 11) are meshes by
+ * definition: a textured prop cannot merge into the city's single material
+ * (src/merge.js), so every prop is a draw call and the first one breaks the
+ * test without anything having regressed. What is still worth pinning is the
+ * structural claim underneath it, and that lives where it is true: the block
+ * merges to one draw call (scripts/test/city.js), and a streamed chunk is one
+ * mesh per chunk. Draw calls remain reported by DEBUG.stats() — measured, just
+ * no longer asserted.
  */
 export default {
   group: 'ui',
@@ -38,29 +49,6 @@ export default {
       await sleep(900);
       const after = await ev(() => DEBUG.stats().steps);
       return during > before && after === during ? true : { before, during, after };
-    });
-
-    test('draw calls stay minimal (<=2 plain, <=3 boxed, <=6 while moving)', async () => {
-      const plain = await ev(() => DEBUG.stats().drawCalls);
-      const boxed = await ev(async () => {
-        __dev.solids.addBox(0, -8, 4, 2, 3);
-        await new Promise((r) => setTimeout(r, 300)); // let the shadow map settle
-        const d = DEBUG.stats().drawCalls;
-        return d;
-      });
-      // while walking the shadow map refits every frame: the box casts once per
-      // cascade (3), on top of the three main-pass draws
-      const moving = await ev(async () => {
-        DEBUG.teleport(0, 20); // open ground, so the shadow map actually updates
-        DEBUG.press('KeyW');
-        await new Promise((r) => setTimeout(r, 700));
-        const d = DEBUG.stats().drawCalls;
-        DEBUG.releaseAll();
-        await new Promise((r) => setTimeout(r, 300));
-        DEBUG.clearSolids();
-        return d;
-      });
-      return plain <= 2 && boxed <= 3 && moving <= 6 ? true : { plain, boxed, moving };
     });
 
     test('window resize keeps rendering at correct size', async () => {

@@ -7,6 +7,7 @@ import { createSolids } from './solids.js';
 import { createSupports } from './supports.js';
 import { createBlock } from './block.js';
 import { createCityStream } from './stream.js';
+import { createProps } from './props.js';
 import { createUI } from './ui.js';
 import { createMenu } from './menu.js';
 import { createDevConsole } from './console.js';
@@ -45,8 +46,12 @@ const block = createBlock({ scene, solids, supports });
 // The two loaders share one massing material so the shader is compiled once for
 // the whole city, whether it arrives as a spike or as streamed chunks.
 const stream = createCityStream({ scene, solids, supports });
+// Step 11: sourced models. Own group, own material (a textured prop can never
+// merge into the city's Lambert buffer), colliders tagged 'props' so they share
+// the solids lifetime the block and chunk loaders use.
+const props = createProps({ scene, solids });
 const player = new Player(camera, canvas);
-const debug = createDebug({ renderer, player, world, solids, supports, lighting, block, stream });
+const debug = createDebug({ renderer, player, world, solids, supports, lighting, block, stream, props });
 const ui = createUI({ renderer, scene, camera, debugApi: debug.api });
 const devconsole = createDevConsole({ player, world, solids, lighting, debugApi: debug.api, uiApi: ui });
 const menu = createMenu({ player, world, solids, renderer, scene, camera, debugApi: debug.api, uiApi: ui, consoleApi: devconsole });
@@ -106,6 +111,7 @@ if (q.get('box') === '1') solids.addBox(0, -8, 4, 2, 3); // test solid in front 
 let pending = 0;
 const blockParam = q.get('block');
 const cityParam = q.get('city');
+const propParam = q.get('prop');
 
 if (blockParam) {
   const url = blockParam === '1' ? 'assets/blocks/midtown.json' : blockParam;
@@ -171,6 +177,34 @@ if (cityParam) {
     });
 }
 
+// ?prop=<path>[,x,z] drops one sourced model, so the loader can be driven
+// headlessly (?prop=assets/testfix/cone.glb,4,0) without a placement system
+// existing yet. Counted in `pending` for the same reason the block and city
+// loads are: a screenshot taken before the decode lands captures an empty
+// world and reads as a broken loader.
+if (propParam) {
+  const [url, xs, zs] = propParam.split(',');
+  pending++;
+  props
+    .load(url.trim(), { x: Number(xs) || 0, z: Number(zs) || 0 })
+    .then((p) => {
+      console.log(
+        '[prop]',
+        p.url,
+        `${p.size.w} x ${p.size.h} x ${p.size.d} m`,
+        `at scale ${p.scale},`,
+        p.triangles,
+        'tris'
+      );
+    })
+    .catch((e) => {
+      console.error('[prop] load failed:', e.message);
+    })
+    .finally(() => {
+      pending--;
+    });
+}
+
 function escapeSpawnIfNeeded() {
   // A footprint can contain the spawn (the spike block is anchored on the Empire
   // State Building, so it does). Enterable buildings keep the player inside —
@@ -221,5 +255,5 @@ renderer.setAnimationLoop(() => {
 // Internal hook for headless debugging (scripts/shot.js --eval).
 window.__dev = {
   renderer, scene, camera, player, world, lighting, solids, supports,
-  block, stream, menu, console: devconsole,
+  block, stream, props, menu, console: devconsole,
 };

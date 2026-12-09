@@ -174,6 +174,7 @@ export async function open(groups) {
         DEBUG.setStreamBudget(6);
         DEBUG.clearBlock();
         DEBUG.clearCity();
+        DEBUG.clearProps();
         DEBUG.clearSolids();
         DEBUG.teleport(0, 0);
         DEBUG.releaseAll();

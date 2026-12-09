@@ -13,7 +13,7 @@ const round = (v, p = 2) => Number(v.toFixed(p));
  * Debug overlay (F3) plus the window.DEBUG API used for headless
  * screenshots and scripted actions (see scripts/shot.js).
  */
-export function createDebug({ renderer, player, world, solids, supports, lighting, block, stream }) {
+export function createDebug({ renderer, player, world, solids, supports, lighting, block, stream, props }) {
   const hud = document.getElementById('hud');
   const hudText = document.getElementById('hud-text');
   const spark = document.getElementById('hud-spark');
@@ -70,6 +70,7 @@ export function createDebug({ renderer, player, world, solids, supports, lightin
             }
           : null,
         stream: stream.loaded ? stream.stats() : null,
+        props: props.count,
         grid: world.gridOn,
         hud: hudVisible,
         shadows: lighting.shadowsOn,
@@ -152,6 +153,25 @@ export function createDebug({ renderer, player, world, solids, supports, lightin
 
     clearCity() {
       stream.clear();
+    },
+
+    /**
+     * Place one sourced model (step 11). Returns the measured record — size in
+     * metres, scale used, triangle count — which is the whole point: the scale
+     * is a per-family guess until something measures it, so the loader reports
+     * what it produced rather than being trusted.
+     */
+    loadProp(url, opts = {}) {
+      return props.load(url, opts);
+    },
+
+    clearProps(tag) {
+      props.clearByTag(tag != null ? tag : null);
+    },
+
+    /** Props cost record: how many are placed and what the last one measured. */
+    propStats() {
+      return props.info ? { placed: props.count, ...props.info } : { placed: props.count };
     },
 
     /** Streaming cost record: resident chunks, buildings, colliders, draw calls. */

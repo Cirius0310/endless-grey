@@ -11,6 +11,12 @@ shots/debug-*
 # derived, committed block assets under assets/blocks/ are what the game reads
 shots/overpass-cache*.json
 
+# acquired CC0 models and PBR textures (scripts/fetch-assets.js). Binary, ~32 MB,
+# and re-downloadable from the URL list in that script; MANIFEST.json records
+# source + licence + sha256 per file, so the tree is reproducible without being
+# committed. Delete assets/models/ and re-run the script to restore it.
+assets/models/
+
 # misc
 .DS_Store
 *.log

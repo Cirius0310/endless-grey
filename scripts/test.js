@@ -29,6 +29,7 @@ import city from './test/city.js';
 import stream from './test/stream.js';
 import interior from './test/interior.js';
 import interiorLight from './test/interior-light.js';
+import props from './test/props.js';
 import shadows from './test/shadows.js';
 import ui from './test/ui.js';
 import persistence from './test/persistence.js';
@@ -46,6 +47,7 @@ const GROUPS = [
   stream,
   interior,
   interiorLight,
+  props,
   shadows,
   ui,
   persistence,

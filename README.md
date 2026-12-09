@@ -253,8 +253,11 @@ a walk off a 3.4 m deck landing exactly on the apron below at over 9 m/s, a 30 m
 drop reaching terminal velocity and *still* landing exactly, and ten 0.17 m
 risers walked down without a single airborne frame),
 lighting/shadows (sun casts, ground + boxes receive/cast, shadow
-toggle, map-size clamp, sun direction, `light` console group, draw-call budget
-with the shadow pass), chunk streaming (grid consistency, one-chunk-per-
+toggle, map-size clamp, sun direction, `light` console group
+with the shadow pass), the sourced-asset loader (a GLB decodes, its relative
+texture resolves, scale lands in metres, a sinking model is seated, its collider
+stops the player at face + radius, clear removes mesh and collider together, the
+parse cache holds, a failed load is not cached), chunk streaming (grid consistency, one-chunk-per-
 building, resident fraction, spike/stream geometry equality, collider residency
 and eviction leaks, hysteresis, build budget, grid re-chunking, missing tiles),
 menu (shows on load, Start hides it, settings pane
@@ -279,8 +282,17 @@ no heap-growth assertion: headless Chrome renders through SwiftShader, so the
 number describes the machine rather than the code, and it went red on a green
 tree (29 fps against a 30 fps line, and a 20-second soak whose only claim was
 that the heap grew by less than 50 MB). Cost is pinned structurally instead —
-draw calls per frame, triangles per merged mesh, one chunk per building — which
-is the part a regression can actually move.
+triangles per merged mesh, one chunk per building, one draw call per merged
+mesh — which is the part a regression can actually move.
+
+The one ceiling that was removed rather than measured is the total draw-call
+budget (step 11). It pinned the *empty* world at `<=2 / <=3 / <=6` draws, which
+is a claim about a scene rather than about the pipeline: a sourced prop brings
+its own texture and its own `MeshStandardMaterial`, so it can never merge into
+the city's single Lambert buffer and is one draw call by construction. The first
+prop would have failed it with nothing having regressed. What is worth pinning
+still is, and lives where it is true — the block merges to one draw call, one
+mesh per streamed chunk. Draw calls remain reported by `DEBUG.stats()`.
 
 One instrument bug worth recording, because it cost an afternoon: the corridor
 test walked for a fixed 2 s and asserted the player had cleared a line 0.1 m
@@ -313,26 +325,45 @@ below) → ~~shadow strategy for a city~~ → **chunk streaming** (done, step 4
 below) → **detailed facades + walk-in doors** (done, step 5 below) → **interior
 verticality** (done, step 6 below) → **interior lighting** (done, step 7 below) → **light falloff** (done, step 8
 below) → **lighting density** (done, step 9 below) → **gravity, jumping and
-falling** (done, step 10 below) → **the asset pipeline** (next) → sourced-asset
-dressing.
+falling** (done, step 10 below) → **the asset pipeline** (done, step 11 below)
+→ sourced-asset dressing (next).
 
-The asset pipeline is next because sourced-asset dressing is not actionable yet,
-and it is worth writing down *why* rather than discovering it mid-step. Three
-blockers, all checked against the repo:
+The asset pipeline came next because sourced-asset dressing is not actionable
+without it. Three blockers were checked against the repo before starting; all
+three are now cleared, and it is worth recording what each turned out to cost:
 
-- **No loader is vendored.** `vendor/` holds only `three.core.js` and
-  `three.module.js`. `GLTFLoader` lives in three's `examples/jsm`, which was
-  never vendored, so there is currently no code path in this project that can
-  load a model file at all.
+- **No loader is vendored.** `vendor/` held only `three.core.js` and
+  `three.module.js`; `GLTFLoader` lives in three's `examples/jsm`, which was
+  never vendored, so there was no code path in the project that could load a
+  model file at all. Vendoring turned out to be three files, not one: `r187`'s
+  `GLTFLoader` imports `toTrianglesDrawMode` from `utils/BufferGeometryUtils.js`
+  and `clone` from `utils/SkeletonUtils.js`, and both of those import nothing but
+  `three`. Nothing deeper, and no import-map change beyond the `three/addons/`
+  prefix — the `../utils/` specifiers are relative, so preserving three's
+  directory layout is what makes them resolve.
 - **No licence policy exists.** Step 6's limitations cite "the project's
-  no-AI-art rule", and that sentence is the only place the rule appears. It is
-  not defined anywhere, and no asset source is named. A step whose whole premise
-  is *sourced* assets needs the rule written before the first file lands.
-- **No assets have been acquired.** There is nothing to load even with a loader.
+  no-AI-art rule", and that sentence was the only place the rule appeared. It is
+  now CC0-only, recorded per pack in `assets/models/MANIFEST.json` alongside the
+  source URL and a sha256 per file, so a licence question has an answer that
+  survives the download.
+- **No assets have been acquired.** 345 files / 31.6 MB now sit in
+  `assets/models/`, re-downloadable from the URL list in
+  `scripts/fetch-assets.js` — the same bargain `fetch-block.js` strikes with the
+  Overpass cache, and why that directory is gitignored rather than committed.
 
-So the step is: pick a licence and a source, write the rule down, vendor a
-loader, and prove one model end-to-end through the streaming and collider
-plumbing before any of it is used to dress a room.
+Two findings from measuring the acquired files, both of which the loader has to
+absorb and neither of which the packs disclose:
+
+- **No pack is metric, and within a pack the outliers disagree.** A real traffic
+  cone, dumpster and street lamp put the Kenney kits at ×5.0 — except the lamp,
+  which wants ×12.6. Kit Cidade's hydrant, bench and bin cluster on ×2.2. So one
+  global metres-per-unit is not imprecise, it is wrong by up to 2.5× for
+  whatever it was not fitted to; the scale is per family, with a measured
+  override per outlier.
+- **52 of the 305 models are authored to sink.** Their bounding boxes start
+  below y = 0 (mean depth 0.17 units) because they were made to be dropped into
+  terrain rather than to sit on a plane. Placed raw they sink into the street,
+  so every prop is lifted by its own measured `-min.y` after scaling.
 
 ## City groundwork, step 2: the real-block spike
 
@@ -1417,6 +1448,132 @@ Both mutants were run after the work was committed and restored with
   (there is always the street, so this cannot happen today) would keep a stale
   grace window.
 
+## Step 11: the asset pipeline — sourced models in the scene
+
+Steps 1–10 built a grey city out of extruded footprints. Step 11 is the first
+step whose input is somebody else's geometry: acquire free assets under a
+licence that survives being shown to anyone, vendor a loader, and get one model
+from a URL to a colliding object in the world.
+
+```sh
+node scripts/fetch-assets.js            # CC0 models + PBR textures -> assets/models/
+npm start                               # then:
+#   http://localhost:8080/?prop=assets/testfix/cone.glb,4,0
+```
+
+### What was acquired, and under what rule
+
+CC0 only, and that is the rule now rather than an aspiration: no attribution
+string to thread through the UI, no share-alike that would force the
+merged-mesh pipeline to publish geometry, no NC clause that bites the moment
+this is shown to anyone. Every source is photogrammetric or hand-modelled; none
+is AI-generated, which is the rule step 6's limitations allude to but never
+state. `scripts/fetch-assets.js` carries the URL list and writes
+`assets/models/MANIFEST.json` — source, licence, authors and a sha256 per file —
+so a fresh checkout re-makes the tree byte-identically. 345 files / 31.6 MB,
+gitignored for the same reason `shots/overpass-cache` is: acquisition has to be
+reproducible from a list, not committed as binary.
+
+Three hosts, three different contracts, which is why the fetcher has three code
+paths: GitHub serves a tarball by tag, Kenney hands out a signed one-time URL
+behind a **referer** gate (measured: 403 without, 2.85 MB zip with — the asset
+page sets no cookie at all, so a cookie jar is dead weight), and Poly Haven is a
+JSON API that publishes an md5 per file, which catches a truncated CDN response
+before it becomes a normal map that lights every surface upside down.
+
+### The loader is three files, not one
+
+`vendor/three/addons/` now holds `loaders/GLTFLoader.js` and the two modules it
+imports at r187 — `utils/BufferGeometryUtils.js` (for `toTrianglesDrawMode`) and
+`utils/SkeletonUtils.js` (for `clone`). Both import nothing but `three`, so
+there is no deeper closure, and the only import-map change is the `three/addons/`
+prefix: the `../utils/` specifiers inside `GLTFLoader` are relative, so
+preserving three's directory layout is what makes them resolve.
+
+Scanning all 305 acquired GLBs decided what *not* to vendor: the only extension
+any of them uses is `KHR_texture_transform`, which is built into `GLTFLoader`,
+and there are zero skinned primitives. So no Draco decoder, no meshopt decoder,
+no KTX2 transcoder — `setDRACOLoader`, `setMeshoptDecoder` and `setKTX2Loader`
+are all unavailable and unnecessary. `SkeletonUtils` is vendored because the
+import is static, and is never called.
+
+### Scale is per family, because the packs disagree with each other
+
+`src/measure-props.js` reads the POSITION accessor min/max straight out of each
+GLB's JSON chunk, so the numbers below cost no browser. A real traffic cone
+(~0.47 m), dumpster (~1.25 × 1.9 m) and the fact that all three Kenney models
+scale together put those kits at **×5.0** — except the street lamp, which wants
+**×12.6**. Kit Cidade's hydrant, bench and bin cluster on **×2.2**, and its own
+README is explicit that props use a "toy" scale matched to its 2×2-unit lots, so
+the spread is the pack's design rather than a defect.
+
+One global metres-per-unit is therefore not imprecise but wrong by up to 2.5×
+for whatever it was not fitted to. `src/props.js` carries the measured cluster
+per family plus a measured override per outlier, and *reports* the size it
+produced rather than trusting it. What the defaults yield, measured through the
+loader: cone 0.47 m, dumpster 1.38 × 1.85 m, hydrant 0.72 m, bench 1.58 m, lamp
+8.51 m. Kit Cidade's vehicles do not survive the default — `carro` comes out
+2.03 m long — because the pack scales vehicles against its lots, not against the
+furniture; they want roughly ×4.9 and have no override yet.
+
+### Seating is not optional
+
+52 of the 305 models have a bounding box starting below y = 0, mean depth 0.17
+units, because they were authored to be dropped into terrain rather than to sit
+on a plane. Placed raw they sink into the street. Every prop is lifted by its
+own measured `-min.y`, taken from the world-space box *after* scaling so the
+offset absorbs the scale instead of fighting it.
+
+### A prop is its own draw call, and that is the accepted cost
+
+`src/merge.js` merges same-material geometry into one buffer. A sourced prop
+brings its own texture and its own `MeshStandardMaterial`, so it can never join
+the city's single Lambert buffer — one prop, one draw call. That is why the
+draw-call ceiling in the `ui` group was **removed** in this step rather than
+widened: it was pinning `<=2 / <=3 / <=6` draws on the empty world, which is a
+claim about the scene rather than about the pipeline, and the first prop would
+have broken it without anything having regressed. The structural claims under
+it are still pinned where they are true — the block merges to one draw call
+(`scripts/test/city.js`), one mesh per streamed chunk. Draw calls remain
+reported by `DEBUG.stats()`: measured, no longer asserted.
+
+Props also keep their own `MeshStandardMaterial` rather than being converted to
+the city's Lambert. Converting would mean rewriting every texture channel and
+losing the PBR maps that were fetched specifically for them.
+
+### Verified headlessly
+
+`scripts/test/props.js`, 8 tests against two committed fixtures
+(`assets/testfix/`, 36 KB) — committed precisely because `assets/models/` is
+gitignored, and a group that cannot run on a fresh checkout protects nothing.
+They pin: the GLB decodes (66 triangles, not an empty container); the relative
+`Textures/colormap.png` path resolves and the map is a decoded 512 px image (the
+failure mode is a flat-white model that still renders, so it cannot be eyeballed
+into a pass); an explicit scale lands in world metres; a model that sinks in its
+file is seated at world y = 0; **a prop collider stops the player at face +
+radius**, by the same arithmetic the hand-placed box test uses with the collider
+coming from geometry instead of a literal; `clearProps` removes mesh and collider
+together, so no invisible wall outlives its model; 20 repeat placements resolve
+from the parse cache; and a failed load is not cached, so a typo cannot poison
+the URL forever.
+
+### Known limitations
+
+- **No placement system.** Nothing here knows what a sidewalk is. Props are
+  placed by an explicit call or a `?prop=` query param; dressing a street is the
+  next step.
+- **Kit Cidade vehicles are the wrong size** at the family default (see above).
+- **No LOD, no instancing.** A prop is a mesh; a hundred cones are a hundred
+  draw calls. `InstancedMesh` is the obvious answer once placement produces
+  repeats, and is not built.
+- **Props do not stream.** They are added to one group and stay there; chunk
+  residency and eviction do not apply to them yet, so a dressed city would hold
+  every prop resident regardless of distance.
+- **No shadow-receive tuning.** Props both cast and receive with the rig's
+  defaults; contact with the street is whatever the cascade bias gives.
+- **Texture resolution is fixed at 1k** by the fetcher's default. `--res=2k`
+  exists and nothing selects per-object.
+
 ## In-page panel (bottom right)
 
 - **shot** — renders a fresh frame, saves `shots/screenshot-<ts>.png` plus
@@ -1498,6 +1655,7 @@ src/interior.js     interior planning: floors, U-turn stair, railings (step 6)
 src/supports.js     walkable-surface registry: what the feet stand on (step 6)
 src/chunks.js       chunk grid + the membership rule the fetcher shares
 src/stream.js       chunk streaming: residency, hysteresis, tile fetch, eviction
+src/props.js        sourced models: GLB load, per-family scale, seating (step 11)
 src/sunlight.js     cascaded sun shadow rig (city step 3)
 src/menu.js         title menu: Start / Settings pane / pause-on-unlock
 src/console.js      developer console: command language + history + tab-completion
@@ -1512,8 +1670,11 @@ scripts/shot.js     headless screenshot/action harness
 scripts/test.js     regression suite runner: filters, --list, reporting
 scripts/test/       one module per test group + the shared harness
 scripts/fetch-block.js  OSM -> block asset, or --tile=N -> tileset
+scripts/fetch-assets.js CC0 models + PBR textures -> assets/models/ (step 11)
+scripts/measure-props.js  GLB bounds in file units, read from the binary
 launch.sh           double-clickable launcher
-vendor/             three.js module build (r187)
+assets/testfix/     committed GLB fixtures for the props group (36 KB)
+vendor/             three.js module build (r187) + addons/ (GLTFLoader, step 11)
 shots/              screenshot/perf/debug-log artifacts + examples
 AGENTS.md           working conventions for agents (tests, commits, style)
 ```
