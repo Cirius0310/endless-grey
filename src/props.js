@@ -102,44 +102,99 @@ export function createProps({ scene, solids }) {
   scene.add(group);
 
   // One loader, and one parse per URL: the same model placed ten times must not
-  // be fetched or decoded ten times. Clones share geometry and material with
-  // the cached original, so a hundred cones cost one decode and one upload.
+  // be fetched or decoded ten times. Clones share geometry and material with the
+  // cached original — Mesh.copy assigns `source.geometry` and `source.material`
+  // by reference rather than copying them — so a hundred cones cost one decode
+  // and one upload.
+  //
+  // That sharing is also the whole ownership question. A placed prop holds no
+  // copy of any buffer, so disposing one would blank every other instance of the
+  // URL: per-instance disposal is a use-after-free, not a cleanup. The cache
+  // entry is therefore the only owner, `refs` counts the placements keeping it
+  // alive, and it is torn down when the last one leaves — the only moment at
+  // which freeing the decode cannot take the scene down with it.
   const loader = new GLTFLoader();
+  /** @type {Map<string, {url: string, refs: number, root: ?THREE.Object3D, parsed: Promise}>} */
   const cache = new Map();
+  /** Cumulative count of what disposal has handed back; tests read it as a delta. */
+  const freed = { geometries: 0, materials: 0, textures: 0 };
 
-  /** @type {{root: THREE.Object3D, tag: string, url: string, scale: number, triangles: number}[]} */
+  /** @type {{root: THREE.Object3D, tag: string, url: string, scale: number, triangles: number, entry: object}[]} */
   const placed = [];
   let info = null;
 
   /** Decode once, keep the parsed scene as the clone source. */
   function template(url) {
-    if (!cache.has(url)) {
-      cache.set(
-        url,
-        loader.loadAsync(url).then(
-          (gltf) => {
-            const root = gltf.scene;
-            let triangles = 0;
-            root.traverse((o) => {
-              if (!o.isMesh) return;
-              o.castShadow = true;
-              // Props receive their own shadows: a lamp post under a tree
-              // should be shaded by it, and the cost is one extra pass the
-              // cascade already pays for.
-              o.receiveShadow = true;
-              const g = o.geometry;
-              triangles += (g.index ? g.index.count : g.getAttribute('position').count) / 3;
-            });
-            return { root, triangles };
-          },
-          (err) => {
-            cache.delete(url); // a failed decode must not poison the cache
-            throw new Error(`props: ${url} — ${err && err.message ? err.message : err}`);
-          }
-        )
+    const held = cache.get(url);
+    if (held) return held;
+    const entry = { url, refs: 0, root: null, parsed: null };
+    cache.set(url, entry);
+    entry.parsed = loader
+      .loadAsync(url)
+      .then(
+        (gltf) => {
+          const root = gltf.scene;
+          entry.root = root;
+          let triangles = 0;
+          root.traverse((o) => {
+            if (!o.isMesh) return;
+            o.castShadow = true;
+            // Props receive their own shadows: a lamp post under a tree
+            // should be shaded by it, and the cost is one extra pass the
+            // cascade already pays for.
+            o.receiveShadow = true;
+            const g = o.geometry;
+            triangles += (g.index ? g.index.count : g.getAttribute('position').count) / 3;
+          });
+          return { root, triangles };
+        },
+        (err) => {
+          cache.delete(url); // a failed decode must not poison the cache
+          throw new Error(`props: ${url} — ${err && err.message ? err.message : err}`);
+        }
       );
-    }
-    return cache.get(url);
+    return entry;
+  }
+
+  /**
+   * Free the decode one cache entry owns. Only reached at refs === 0.
+   *
+   * Texture channels are found by scanning each material's own properties
+   * instead of naming them, so a channel this loader has never heard of
+   * (aoMap, emissiveMap, lightMap, …) is released along with `map`. A material
+   * shared by two meshes in one file is disposed once.
+   */
+  function disposeTemplate(root) {
+    const seen = new Set();
+    root.traverse((o) => {
+      if (!o.isMesh) return;
+      if (o.geometry) {
+        o.geometry.dispose();
+        freed.geometries++;
+      }
+      for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+        if (!m || seen.has(m)) continue;
+        seen.add(m);
+        for (const k in m) {
+          const v = m[k];
+          if (v && v.isTexture) {
+            v.dispose();
+            freed.textures++;
+          }
+        }
+        m.dispose();
+        freed.materials++;
+      }
+    });
+  }
+
+  /** Give back one placement's share of its URL's decode. */
+  function dropRef(entry) {
+    if (--entry.refs > 0) return;
+    const root = entry.root;
+    cache.delete(entry.url);
+    entry.root = null;
+    if (root) disposeTemplate(root);
   }
 
   const api = {
@@ -149,6 +204,15 @@ export function createProps({ scene, solids }) {
 
     get count() {
       return placed.length;
+    },
+
+    /**
+     * Parse-cache accounting. `urls` is what is held and what a clear should
+     * drive to zero; `released` is what disposal has handed back so far, read
+     * as a delta by a caller that wants to know the buffers actually went.
+     */
+    get cacheStats() {
+      return { urls: cache.size, released: { ...freed } };
     },
 
     /**
@@ -164,7 +228,8 @@ export function createProps({ scene, solids }) {
      * @returns {Promise<object>} the placed record's measured info
      */
     async load(url, opts = {}) {
-      const { root: src, triangles } = await template(url);
+      const entry = template(url);
+      const { root: src, triangles } = await entry.parsed;
       const scale = scaleFor(url, opts.scale);
       const tag = opts.tag || 'props';
 
@@ -194,8 +259,13 @@ export function createProps({ scene, solids }) {
         solids.addBox(opts.x || 0, opts.z || 0, w, d, h, { invisible: true, tag });
       }
 
+      // The ref is taken here rather than in template() because everything
+      // above the await is shared: a load that has not landed yet owns nothing,
+      // and one that has landed always reaches this line — there is no await
+      // between here and the push, so a clear cannot slip in between them.
+      entry.refs++;
       group.add(root);
-      placed.push({ root, tag, url, scale, triangles });
+      placed.push({ root, tag, url, scale, triangles, entry });
 
       info = {
         placed: placed.length,
@@ -212,7 +282,9 @@ export function createProps({ scene, solids }) {
     /**
      * Drop every prop with a tag (or all of them). Colliders go through
      * solids.clearBlock(tag) — the same tagged lifetime the block and chunk
-     * loaders use, so a prop's collider can never outlive its mesh.
+     * loaders use, so a prop's collider can never outlive its mesh — and the
+     * decode goes through dropRef, so its geometry and textures cannot outlive
+     * the last mesh either. Detaching an Object3D frees no VRAM.
      */
     clearByTag(tag) {
       const tags = new Set();
@@ -222,6 +294,7 @@ export function createProps({ scene, solids }) {
         group.remove(p.root);
         tags.add(p.tag);
         placed.splice(i, 1);
+        dropRef(p.entry);
       }
       if (tag == null) {
         // Untagged clear: every tag in play goes, and the whole registry with it.

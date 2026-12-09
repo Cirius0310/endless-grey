@@ -1543,7 +1543,7 @@ losing the PBR maps that were fetched specifically for them.
 
 ### Verified headlessly
 
-`scripts/test/props.js`, 8 tests against two committed fixtures
+`scripts/test/props.js`, 9 tests against two committed fixtures
 (`assets/testfix/`, 36 KB) — committed precisely because `assets/models/` is
 gitignored, and a group that cannot run on a fresh checkout protects nothing.
 They pin: the GLB decodes (66 triangles, not an empty container); the relative
@@ -1554,8 +1554,33 @@ file is seated at world y = 0; **a prop collider stops the player at face +
 radius**, by the same arithmetic the hand-placed box test uses with the collider
 coming from geometry instead of a literal; `clearProps` removes mesh and collider
 together, so no invisible wall outlives its model; 20 repeat placements resolve
-from the parse cache; and a failed load is not cached, so a typo cannot poison
-the URL forever.
+from the parse cache; clearing the last placement of a URL frees its geometry and
+textures while clearing an earlier one leaves the surviving mesh drawable; and a
+failed load is not cached, so a typo cannot poison the URL forever.
+
+### The parse cache owns the GPU resources, and only it may free them
+
+Clones do not own anything. `Mesh.copy` assigns `source.geometry` and
+`source.material` **by reference**, so a hundred cones share one BufferGeometry,
+one material and one texture upload — which is what makes the cache worth having
+and what makes per-instance disposal impossible: disposing a clone's geometry
+would blank every other instance of that URL. Disposing the *template* while a
+clone is still in the scene is the same bug wearing a different name.
+
+So the cache entry is the sole owner and carries a refcount. `load` takes a ref
+after its decode lands, `clearByTag` gives one back, and the entry is torn down
+at zero — geometry disposed, every material disposed, and every texture channel
+found by scanning the material's own properties rather than naming them, so an
+`aoMap` or `emissiveMap` this loader has never heard of is released too. Before
+this, `clearProps` did `group.remove(root)` and stopped: the Object3D was gone
+and the VRAM under it was not, with nothing left that could reach it. `DEBUG.
+propStats().cache` reports `{ urls, released }` so the release is measurable
+rather than assumed.
+
+This matters more than the current hand-placed props suggest. The leak was
+bounded only because props are placed by hand and the test harness clears them
+between groups; the moment a placement system puts a few thousand on the street,
+an unrefcounted cache is unbounded.
 
 ### Known limitations
 
@@ -1568,7 +1593,10 @@ the URL forever.
   repeats, and is not built.
 - **Props do not stream.** They are added to one group and stay there; chunk
   residency and eviction do not apply to them yet, so a dressed city would hold
-  every prop resident regardless of distance.
+  every prop resident regardless of distance. Their resources are not stuck
+  though — the refcounted cache releases a URL when its last placement is
+  cleared, which is the hook a streaming step would hang chunk eviction on. What
+  is missing is the per-chunk placement list that would call it.
 - **No shadow-receive tuning.** Props both cast and receive with the rig's
   defaults; contact with the street is whatever the cascade bias gives.
 - **Texture resolution is fixed at 1k** by the fetcher's default. `--res=2k`

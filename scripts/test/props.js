@@ -158,6 +158,87 @@ export default {
       return r.placed === 21 && r.per < 25 ? true : r;
     });
 
+    test('clearing the last placement of a model frees its GPU resources', async () => {
+      const r = await ev(async () => {
+        DEBUG.clearProps();
+        const before = DEBUG.propStats().cache;
+        // Two placements of one URL under two lifetimes. The parse cache holds
+        // one decode either way, because clones share the buffers by reference.
+        await DEBUG.loadProp('assets/testfix/cone.glb', { x: 0, z: 0, tag: 'keep' });
+        await DEBUG.loadProp('assets/testfix/cone.glb', { x: 2, z: 0, tag: 'drop' });
+        const twoPlaced = DEBUG.propStats();
+
+        // Clearing one lifetime must NOT free the decode: the surviving mesh
+        // points at the same BufferGeometry and material, so disposing here is
+        // the use-after-free this design exists to avoid.
+        DEBUG.clearProps('drop');
+        const afterOne = DEBUG.propStats().cache;
+        // The survivor must still be a drawable model, not a mesh pointing at
+        // freed buffers.
+        let live = { children: 0, tris: 0, map: 0, meshes: 0 };
+        let propsGroup = null;
+        __dev.scene.traverse((o) => {
+          if (o.name === 'props') propsGroup = o;
+        });
+        if (propsGroup) {
+          live.children = propsGroup.children.length;
+          propsGroup.traverse((o) => {
+            if (!o.isMesh) return;
+            live.meshes++;
+            const g = o.geometry;
+            // Index-aware, the same formula src/props.js uses to report a
+            // decode: an indexed primitive counts its indices, not its vertices.
+            live.tris += (g.index ? g.index.count : g.getAttribute('position').count) / 3;
+            live.map = o.material && o.material.map ? o.material.map.image.width : 0;
+          });
+        }
+
+        // The last placement goes: now the entry is the only thing keeping the
+        // decode alive, and it is released with it.
+        DEBUG.clearProps('keep');
+        const afterAll = DEBUG.propStats().cache;
+        let left = 0;
+        __dev.scene.traverse((o) => {
+          if (o.name === 'props') left = o.children.length;
+        });
+
+        // And a reload must still work — the deleted entry cannot leave the URL
+        // in a state where it never decodes again.
+        const again = await DEBUG.loadProp('assets/testfix/cone.glb', { x: 0, z: 0 });
+        const reloaded = DEBUG.propStats().cache.urls;
+        DEBUG.clearProps();
+        return {
+          before,
+          heldTwo: twoPlaced.cache.urls,
+          placedTwo: twoPlaced.placed,
+          afterOne,
+          afterAll,
+          live,
+          left,
+          reloaded,
+          reloadTris: again.triangles,
+        };
+      });
+      // urls: 1 for two placements (one decode), still 1 after a partial clear
+      // (the live instance still owns it), 0 once the last goes. released must
+      // move only on that final step.
+      const ok =
+        r.heldTwo === 1 &&
+        r.placedTwo === 2 &&
+        r.afterOne.urls === 1 &&
+        r.afterOne.released.geometries === r.before.released.geometries &&
+        r.live.children === 1 &&
+        r.live.tris === 66 &&
+        r.live.map === 512 &&
+        r.afterAll.urls === 0 &&
+        r.left === 0 &&
+        r.afterAll.released.geometries > r.before.released.geometries &&
+        r.afterAll.released.textures > r.before.released.textures &&
+        r.reloaded === 1 &&
+        r.reloadTris === 66;
+      return ok ? true : r;
+    });
+
     test('a missing model fails loudly instead of poisoning the cache', async () => {
       const r = await ev(async () => {
         DEBUG.clearProps();

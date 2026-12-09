@@ -169,9 +169,16 @@ export function createDebug({ renderer, player, world, solids, supports, lightin
       props.clearByTag(tag != null ? tag : null);
     },
 
-    /** Props cost record: how many are placed and what the last one measured. */
+    /**
+     * Props cost record: how many are placed, what the last one measured, and
+     * what the parse cache holds. `cache.urls` is the number that matters for
+     * leaks — a decoded model whose last placement is gone must not still be
+     * listed here, or its geometry and textures stay resident with nothing able
+     * to reach them.
+     */
     propStats() {
-      return props.info ? { placed: props.count, ...props.info } : { placed: props.count };
+      const base = { placed: props.count, cache: props.cacheStats };
+      return props.info ? { ...base, ...props.info } : base;
     },
 
     /** Streaming cost record: resident chunks, buildings, colliders, draw calls. */
