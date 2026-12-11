@@ -51,7 +51,10 @@ export function createSolids(scene) {
   // default BackSide pass the map holds the exit face instead, and where a
   // caster meets the ground that exit point converges onto the receiver: the
   // depth margin collapses and the contact breaks into a detached lit seam.
-  // See the bias/normalBias notes in lighting.js.
+  // Inert under WebGPURenderer now — the cascade rig that needed a first-hit
+  // map is gone (src/lighting.js header), and the backend reads neither
+  // shadowSide nor mesh.castShadow — kept as the caster wiring the ray-traced
+  // pass will read.
   material.shadowSide = THREE.DoubleSide;
   // Solids cast but do not RECEIVE shadows. A caster's lit face is coplanar
   // with its own texels in the map, so its PCF taps compare depth against

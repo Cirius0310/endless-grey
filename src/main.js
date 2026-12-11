@@ -16,15 +16,39 @@ import { loadSettings } from './settings.js';
 
 const canvas = document.getElementById('scene');
 
-const renderer = new THREE.WebGLRenderer({
+// Renderer migration, first step: the WebGLRenderer is gone, so this module
+// goes async at its head. main.js is loaded as a <script type="module">, so
+// top-level await is legal and everything below — world, lighting, the debug
+// API, the animation loop — runs only once a device exists. That is the point:
+// window.DEBUG.ready is set from inside the animation loop 250 lines down, so
+// it cannot go true against a renderer that never initialised.
+//
+// A resolved init() is NOT proof of WebGPU. Renderer.init() catches a backend
+// failure and swaps in the WebGL2 fallback with a warn() (three.webgpu.js
+// :23149-23160), which would leave the page looking healthy and every claim
+// below quietly false. So the backend actually got is checked and named.
+const renderer = new THREE.WebGPURenderer({
   canvas,
   antialias: true,
   alpha: false,
   stencil: false,
   powerPreference: 'high-performance',
 });
+// Both are canvas-target bookkeeping and touch no device state, so they are
+// safe before init() (three.webgpu.js:24736 setPixelRatio, :24771 setSize).
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
+await renderer.init();
+
+if (renderer.backend.isWebGPUBackend !== true) {
+  // isWebGPUBackend is set on the WebGPU backend at three.webgpu.js:48679 and
+  // nowhere else, so it is the one flag that cannot be fooled by the fallback.
+  console.error(
+    '[webgpu] init fell back to the',
+    renderer.backend.constructor.name,
+    'backend — this run is NOT WebGPU'
+  );
+}
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(
@@ -248,12 +272,17 @@ renderer.setAnimationLoop(() => {
   ui.tick(dt);
 
   frames++;
+  // Only reachable because `await renderer.init()` sits above the whole module:
+  // the harness polls this flag with a 15 s timeout, so setting it before the
+  // renderer existed would let a test pass against a scene that never drew.
   if (!debug.api.ready && pending === 0 && frames > 1) {
     debug.api.ready = true; // shot.js waits for this before acting
   }
 });
-// Internal hook for headless debugging (scripts/shot.js --eval).
+// Internal hook for headless debugging (scripts/shot.js --eval). `backend` is
+// the migration's canary: renderer.backend.isWebGPUBackend is false whenever
+// init() silently fell back to WebGL2, which no other observable reveals.
 window.__dev = {
-  renderer, scene, camera, player, world, lighting, solids, supports,
+  renderer, backend: renderer.backend, scene, camera, player, world, lighting, solids, supports,
   block, stream, props, menu, console: devconsole,
 };

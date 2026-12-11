@@ -285,19 +285,25 @@ export default {
         cam.position.set(-13, 1.7, 0);
         cam.lookAt(15, 2.8, 0); // down the long axis, tipped up at the ceiling
         const rt = new THREE.WebGLRenderTarget(64, 64);
-        const lum = (level) => {
+        // There is no synchronous readRenderTargetPixels on WebGPURenderer. The
+        // readback is readRenderTargetPixelsAsync (three.webgpu.js:25808): no
+        // buffer argument, and it resolves to its own tightly packed RGBA8 array
+        // (the 256-byte row padding is stripped at :41595), so 64*64*4 = 16384
+        // bytes laid out exactly as the old preallocated buffer was. mapAsync on
+        // the queue also orders it after the render's own submit, so no await is
+        // missing between the two.
+        const lum = async (level) => {
           M.setEmisLevel(level);
           __dev.renderer.setRenderTarget(rt);
           __dev.renderer.render(scene, cam);
-          const buf = new Uint8Array(64 * 64 * 4);
-          __dev.renderer.readRenderTargetPixels(rt, 0, 0, 64, 64, buf);
+          const buf = await __dev.renderer.readRenderTargetPixelsAsync(rt, 0, 0, 64, 64);
           __dev.renderer.setRenderTarget(null);
           let s = 0;
           for (let i = 0; i < buf.length; i += 4) s += buf[i] + buf[i + 1] + buf[i + 2];
           return +(s / (64 * 64 * 3)).toFixed(2);
         };
-        const off = lum(0);
-        const on = lum(1);
+        const off = await lum(0);
+        const on = await lum(1);
         const clamped = [M.setEmisLevel(-3), M.setEmisLevel(99)];
         const viaApi = [DEBUG.setInteriorLight(0), DEBUG.stats().interiorLight, DEBUG.setInteriorLight(1)];
         rt.dispose();

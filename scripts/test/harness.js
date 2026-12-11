@@ -26,23 +26,94 @@ const BASE = `http://127.0.0.1:${PORT}/`;
 const chromePath = process.env.CHROME_PATH || '/usr/bin/google-chrome';
 const forceSoftware = process.env.TEST_GL === 'software';
 
-const COMMON = ['--no-sandbox', '--disable-dev-shm-usage', '--hide-scrollbars', '--mute-audio'];
+// `--enable-unsafe-webgpu` is what puts navigator.gpu in headless Chrome. Without
+// it the property is missing, WebGPUBackend.init() throws on
+// `navigator.gpu.requestAdapter`, Renderer.init() catches that and quietly swaps
+// in the WebGL2 backend (three.webgpu.js:23149) — the suite would then pass
+// against the wrong renderer with nothing but a warn() to show for it. It lives
+// in COMMON so both sets carry it: even the SwiftShader fallback gets a real
+// (software) WebGPU device instead of a silent backend swap.
+const COMMON = [
+  '--no-sandbox',
+  '--disable-dev-shm-usage',
+  '--hide-scrollbars',
+  '--mute-audio',
+  '--enable-unsafe-webgpu',
+];
 
 /**
- * Hardware WebGL, which headless Chrome will not pick on its own: without an
- * explicit ANGLE backend it falls back to SwiftShader even on a machine with a
- * GPU. That matters more here than it sounds — the streaming tests are
- * frame-rate bound (the build queue drains one chunk per frame), and a city load
- * measured 1.1 s on a GPU against 20.5 s on the software rasteriser.
+ * The real-GPU combination for headless Chrome, which will not pick it on its
+ * own. Without the explicit ANGLE + Vulkan pair, headless WebGPU lands on a
+ * SwiftShader adapter (headful on DISPLAY=:1 lands on nvidia/lovelace) — and
+ * that is not only slow, it is wrong: WebGPU clamps dt per frame, so at
+ * SwiftShader's few fps the player loses simulated time and the fixed-wall-time
+ * walking tests read ~2.0 m/s instead of 2.5 (measured: movement's yaw-only
+ * test avgSpeed 2.0, collision's baseline walk 4.002 m per 2 s, the two
+ * collision-stop tests missing their face+radius landing point). With the
+ * Vulkan/SkiaRenderer pair the headless adapter IS the real GPU — measured:
+ * deviceAdapterInfo vendor nvidia / architecture lovelace, deviceLost none, no
+ * page errors, and offscreen render-target readback pixel-identical to WebGL —
+ * and those walking tests pass. What is black under this pair is the
+ * *composited* page.screenshot frame — measured meanLum 9.26, only 18780 of
+ * 480000 px non-zero (just the overlay UI) — not the canvas *backing store* the
+ * suite reads: toDataURL measured meanLum 157.26 / stdLum 21.87 / 18 distinct
+ * with every pixel non-zero. The suite never composites (pixels come through
+ * readRenderTargetPixelsAsync and DEBUG.screenshot()'s toDataURL; the walking
+ * tests measure CPU-side player state), so the black composite is harmless
+ * here. scripts/shot.js is the one thing that needs a visible canvas and keeps
+ * its own working flags (--use-angle=gl, no vulkan), under which the composite
+ * IS real (measured meanLum 158.66 / 178 distinct); it carries
+ * --enable-unsafe-swiftshader only as the GPU-less fallback, where angle+gl has
+ * no hardware adapter to bind and Chrome would otherwise present an empty canvas.
+ *
+ * `--use-angle` appears twice because the measured row is kept verbatim:
+ * Chrome's switch map keeps the last value, so the effective pair is
+ * angle+vulkan.
  */
-const HARDWARE = [...COMMON, '--use-gl=angle', '--use-angle=gl'];
+const HARDWARE = [
+  ...COMMON,
+  '--use-gl=angle',
+  '--use-angle=gl',
+  '--enable-features=Vulkan,UseSkiaRenderer',
+  '--use-angle=vulkan',
+];
 
 /**
- * The fallback. `--enable-unsafe-swiftshader` is what allows a software context
- * at all: without it a failed hardware init leaves `getContext('webgl2')` null
- * and nothing in the suite can render.
+ * The software fallback — for a machine with no GPU, or TEST_GL=software. It is
+ * HARDWARE with the ANGLE backend pointed at SwiftShader instead of the real
+ * GPU, and the Vulkan feature flag is what makes that survivable. Each flag:
+ *
+ *   --enable-unsafe-swiftshader  allows a software context at all; without it a
+ *     failed hardware init leaves `getContext('webgl2')` null and nothing in the
+ *     suite can render.
+ *   --use-gl=angle --use-angle=swiftshader
+ *     routes ANGLE and Dawn onto the SwiftShader Vulkan backend. Without an
+ *     explicit --use-angle Chrome defaults the GPU process to Vulkan and Dawn's
+ *     instance is unstable: the previous set (just --enable-unsafe-swiftshader)
+ *     and even --use-angle=swiftshader alone each threw four
+ *     `OperationError: Instance dropped in popErrorScope` / "A valid external
+ *     Instance reference no longer exists" and left the canvas backing store
+ *     fully transparent (meanLum 0, 0 of 480000 px non-zero).
+ *   --enable-features=Vulkan,UseSkiaRenderer
+ *     is the piece that stabilises Dawn's Vulkan instance. Added to the
+ *     swiftshader pair it stops the drop entirely: Dawn lands on the SwiftShader
+ *     adapter (adapterInfo vendor google / architecture swiftshader), the canvas
+ *     backing store renders for real (meanLum 157.23 / stdLum 21.84 / 17
+ *     distinct, every pixel non-zero), and there are zero instance-drop errors.
+ *
+ * As under HARDWARE the *composited* page.screenshot frame is black here too
+ * (meanLum 0) — harmless, because the suite reads the backing store
+ * (DEBUG.screenshot / readRenderTargetPixelsAsync), never the composite. This
+ * path is an order of magnitude slower (the frame-rate-bound tests take
+ * seconds), but it is the right renderer, never the silent WebGL2 swap.
  */
-const SOFTWARE = [...COMMON, '--enable-unsafe-swiftshader'];
+const SOFTWARE = [
+  ...COMMON,
+  '--enable-unsafe-swiftshader',
+  '--use-gl=angle',
+  '--use-angle=swiftshader',
+  '--enable-features=Vulkan,UseSkiaRenderer',
+];
 
 const SW_NAMES = /swiftshader|llvmpipe|softpipe|software/i;
 

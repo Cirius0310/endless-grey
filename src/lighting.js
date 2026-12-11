@@ -1,70 +1,54 @@
 import * as THREE from 'three';
-import { SunLight } from './sunlight.js';
 
 /**
- * Lighting + the project's shadow strategy: one cascaded sun and one
- * hemisphere fill. This is the cheapest *real* shadow rig three.js supports:
+ * Lighting: one directional sun and one hemisphere fill.
  *
- *  - forward rendering cost scales with lights x fragments, so two lights is
- *    the floor (hemisphere is nearly free);
- *  - each shadow-casting light adds one caster pass per cascade + one lookup
- *    chain per receiver fragment, so we keep exactly one;
- *  - the sun is a SunLight (src/sunlight.js): three cascades fitted to slices
- *    of the view frustum, packed in one 3x2048^2 atlas. Cascade 0 stays tight
- *    around the player (~5 cm/texel) for glued contacts, the two far bands
- *    carry city shadows across the street canyons (~17 cm and ~65 cm/texel).
- *    Cascades are snapped to the texel grid in light space, and the map is
- *    only re-rendered when the player crosses a texel step
- *    (renderer.shadowMap.autoUpdate = false + needsUpdate on move).
+ * Both are lights three.js registers a node for — DirectionalLight at
+ * three.webgpu.js:52014 (its DirectionalLightNode at :16788) and
+ * HemisphereLight beside it — so both reach the shader. The sun's direction is
+ * normalize(lightWorldPosition − light.targetWorldPosition) and its colour is
+ * color × intensity, and both are re-read every frame (three.tsl.js:34891 and
+ * :34907), which is why setSun() only has to move the light.
  *
- * Instancing keeps the caster pass at ~1 draw call per cascade, so the whole
- * rig stays inside a handful of draw calls even with a city.
+ * WHAT THE CASCADE RIG WAS, AND WHY src/sunlight.js IS GONE
+ * The sun used to be a SunLight: three cascades fitted to slices of the view
+ * frustum and packed in one 3×2048² atlas, snapped to the texel grid in light
+ * space, refitted whenever the player crossed a 4 cm step. None of that can run
+ * under WebGPURenderer. SunLight never called Light.registerNode(), so
+ * LightsNode dropped it with "Light node not found" (three.tsl.js:35221) and
+ * its 2.2 intensity simply did not exist — the scene was lit by the hemisphere
+ * alone. The fit itself was driven by WebGLShadowMap, which is not in this
+ * build, and the material half was an onBeforeCompile rewrite of
+ * `#define SUN_LIGHT_CASCADES`, a hook three.webgpu.js never calls. Keeping the
+ * classes would have kept a sun that lights nothing, so they are deleted rather
+ * than parked.
+ *
+ * TODO(step: ray-traced shadows) — a shadow-casting sun is now a ray-traced
+ * pass, not a map: nothing in this module draws a caster or darkens a
+ * receiver, and renderer.shadowMap is a plain config object the WebGPU backend
+ * never reads (three.webgpu.js:23039, `enabled: false` by default, so no
+ * shadow path is even set up). What survives for that step is the direction
+ * (setSun), the on/off flag (setShadows), and the castShadow/receiveShadow/
+ * shadowSide assignments left in src/solids.js, src/massing.js and
+ * src/world.js. setMapSize/setRadius therefore only store what they are given:
+ * there is no map to size and nothing to blur until that pass exists.
  */
-export function createLighting({ scene, renderer }) {
+export function createLighting({ scene }) {
   const hemi = new THREE.HemisphereLight(0xbdbdbd, 0x8f8f8f, 1.0);
-  const sun = new SunLight(0xffffff, 2.2);
+  const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+  // Inert until a pass reads it (see the TODO above), but it is the flag
+  // setShadows() owns and the one the settings pane persists.
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
-
-  // Cascaded maps store the FIRST surface the light hits (caster faces render
-  // DoubleSide, solids.js), which keeps a metres-wide depth margin at every
-  // ground contact: with the default BackSide pass the map holds the exit
-  // face instead, and where a caster meets the ground that exit point
-  // converges onto the receiver, the depth margin collapses and the contact
-  // breaks into a detached lit seam ("peter-panning").
-  //
-  // With a first-hit map and casters that do not receive shadows, neither
-  // classic acne fix is needed anymore:
-  //   - `bias` stays 0. Constant depth bias drags the whole silhouette off
-  //     its contact (Peter Panning) and only ever masks acne that the
-  //     first-hit map does not have;
-  //   - `normalBias` stays 0. Sliding the lookup along the receiver normal
-  //     opens a lit seam at every caster base, which is exactly the
-  //     peter-panning this rig had to kill.
-  // Verified at sun elevations from 80 deg down to 18 deg on the 2 cm single
-  // map, and re-verified per cascade once the city rig landed (cascade 0 is
-  // ~5 cm/texel; the far bands are coarse but their receivers are far or
-  // fog-veiled, where the first-hit margin still dwarfs a texel).
-  sun.shadow.bias = 0;
-  sun.shadow.normalBias = 0;
-  // PCF filters with a 5-tap Vogel disk whose width is `radius` in shadow-map
-  // texels: 2 texels gives a soft penumbra without turning the shadow into a
-  // blur, and hides the coarse far cascades' texel steps.
-  sun.shadow.radius = 2;
 
   scene.add(hemi);
   scene.add(sun);
 
-  renderer.shadowMap.enabled = true;
-  // In r186+ PCFShadowMap *is* the soft filter (Vogel disk, width = shadow.radius);
-  // PCFSoftShadowMap is deprecated and falls back to unfiltered Basic.
-  // BasicShadowMap is cheaper but blocky.
-  renderer.shadowMap.type = THREE.PCFShadowMap;
-  renderer.shadowMap.autoUpdate = false; // we drive needsUpdate ourselves (throttle)
-
-  // Sun direction from azimuth/elevation (degrees). A SunLight has no target:
-  // its direction is its world position, normalised, so only the direction
-  // matters — the shadow cameras are fitted from the view frustum instead.
+  // Sun direction from azimuth/elevation (degrees). A DirectionalLight aims
+  // from its world position at its target's, and the default target is an
+  // Object3D that is never added to the scene, so its matrixWorld stays the
+  // identity and the direction is just normalize(position) — the unit vector
+  // written below. Relocating the target would mean adding it to the scene,
+  // because nothing else updates its matrix.
   let azimuth = -35;
   let elevation = 55;
   const dir = new THREE.Vector3();
@@ -78,29 +62,26 @@ export function createLighting({ scene, renderer }) {
   applySunDir();
 
   let shadowsOn = true;
-  let lastSnap = null;
-  let lastSolids = -1;
+  // The last size and penumbra asked for, clamped as they always were. Stored
+  // and reported so `light map`/`light radius` and DEBUG.stats() keep answering
+  // with a real number; nothing renders from them yet.
+  let mapSize = 2048;
+  let radius = 2;
 
-  // Grid the shadow map is refitted on. Matches cascade 0's texel size at the
-  // default mapSize so the map never goes stale by more than a texel while
-  // walking (walking speed ~1.5 m/s => a refit every few frames at most).
-  const SNAP = 0.04;
-
-  /** Fit the shadow cameras to the view frustum and snap to the texel grid. */
-  function update(playerPos, solidsCount) {
-    // Snap to a world grid as the player moves so texels stay aligned to it
-    // (kills shadow-map shimmer); the per-cascade light-space snapping in
-    // SunLightShadow.updateMatrices handles the rest.
-    const sx = Math.round(playerPos.x / SNAP) * SNAP;
-    const sz = Math.round(playerPos.z / SNAP) * SNAP;
-
-    const moved = !lastSnap || Math.abs(lastSnap.x - sx) > 1e-6 || Math.abs(lastSnap.z - sz) > 1e-6;
-    lastSnap = { x: sx, z: sz };
-    if (moved || solidsCount !== lastSolids) {
-      lastSolids = solidsCount;
-      renderer.shadowMap.needsUpdate = true;
-    }
-  }
+  /**
+   * Per-frame hook, called from src/main.js:269 with (playerPos, solidsCount).
+   *
+   * Empty on purpose. It used to snap the player to a 4 cm world grid and raise
+   * renderer.shadowMap.needsUpdate when that grid or the solid count changed,
+   * so a standing player cost zero shadow draw calls; with the map gone there
+   * is nothing to refit and no throttle left to drive.
+   *
+   * TODO(step: ray-traced shadows) — both arguments come back: the player
+   * position is the trace origin (and the reason a ray budget can be
+   * player-centred), and the solid count is the cache-invalidation signal,
+   * since a city that has not changed can be traced once and reused.
+   */
+  function update(playerPos, solidsCount) {}
 
   const api = {
     sun,
@@ -109,39 +90,41 @@ export function createLighting({ scene, renderer }) {
     get shadowsOn() {
       return shadowsOn;
     },
-    /** Master shadow toggle (light + casters stay, receivers stop darkening). */
+    /**
+     * Master shadow toggle. Inert today — no pass reads it — but the settings
+     * pane, localStorage and `light shadows` all drive it, and the ray-traced
+     * pass is what will obey it.
+     */
     setShadows(on) {
       shadowsOn = !!on;
       sun.castShadow = shadowsOn;
-      renderer.shadowMap.needsUpdate = true;
     },
 
+    /** Superseded (TODO(step: ray-traced shadows)): clamps and stores, renders nothing. */
     setMapSize(n) {
-      const v = Math.max(256, Math.min(4096, Math.round(n)));
-      if (sun.shadow.mapSize.x === v) return;
-      sun.shadow.mapSize.set(v, v);
-      if (sun.shadow.map) {
-        sun.shadow.map.dispose();
-        sun.shadow.map = null; // forces a rebuild at the new size
-      }
-      renderer.shadowMap.needsUpdate = true;
+      mapSize = Math.max(256, Math.min(4096, Math.round(n)));
+      return mapSize;
     },
     get mapSize() {
-      return sun.shadow.mapSize.x;
+      return mapSize;
     },
 
-    setFilter(type) {
-      renderer.shadowMap.type = type;
-      renderer.shadowMap.needsUpdate = true;
-    },
+    /**
+     * Superseded (TODO(step: ray-traced shadows)): kept because
+     * DEBUG.setShadowFilter calls it. There is no filter to choose —
+     * renderer.shadowMap.type is a config field the WebGPU backend never reads
+     * (three.webgpu.js:23039) and nothing blurs until a pass exists.
+     */
+    setFilter() {},
 
-    /** PCF kernel width in shadow-map texels (penumbra softness). 0 = hard. */
+    /** Superseded (TODO(step: ray-traced shadows)): clamps and stores, blurs nothing. */
     setRadius(n) {
       const v = Number(n);
-      sun.shadow.radius = Number.isFinite(v) ? Math.max(0, Math.min(8, v)) : 2;
+      radius = Number.isFinite(v) ? Math.max(0, Math.min(8, v)) : 2;
+      return radius;
     },
     get radius() {
-      return sun.shadow.radius;
+      return radius;
     },
 
     /** Sun direction in degrees (azimuth around Y, elevation above horizon). */
@@ -149,7 +132,6 @@ export function createLighting({ scene, renderer }) {
       if (azDeg != null) azimuth = azDeg;
       if (elDeg != null) elevation = elDeg;
       applySunDir();
-      renderer.shadowMap.needsUpdate = true;
     },
     get sunDir() {
       return { azimuth, elevation };

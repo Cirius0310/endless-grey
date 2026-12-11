@@ -21,15 +21,38 @@ export default {
     });
 
     test('block merges to a single draw call', async () => {
-      await ev(() => DEBUG.loadBlock('assets/blocks/midtown.json'));
-      // Measure the main pass only: the cascaded sun adds one caster pass per
-      // cascade on frames where the shadow map refits (see the moving test below).
+      // Inert since the WebGPU migration — no shadow pass reads castShadow (see
+      // the shadows group) — but it is still the flag setShadows() owns, so the
+      // guard that used to keep the cascade passes out of this number stays.
       await ev(() => DEBUG.setShadows(false));
-      const calls = await ev(() => __dev.renderer.info.render.calls);
+      // Wait for a frame that reflects the scene as it is. drawCalls is zeroed
+      // at the top of every animation frame (vendor/three.webgpu.js:5093), so
+      // reading it straight after a mutation resolves measures whatever the last
+      // completed frame drew — the scene as it was a moment ago. The render loop
+      // re-registers its own callback before the page's, so the first rAF back
+      // is already one full render later.
+      const settledFrame = () =>
+        ev(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      // Differential, not a ceiling: measure the scene with and without the
+      // block and assert the block contributes exactly one draw call. The old
+      // `total <= 3` counted WebGL's passes; under WebGPURenderer the sky /
+      // background is its own draw, so the total reads 4 with nothing having
+      // regressed. "One merged mesh = one draw call" is the structural claim,
+      // and a difference is immune to how many other passes exist.
+      await settledFrame();
+      const without = await ev(() => __dev.renderer.info.render.drawCalls);
+      await ev(() => DEBUG.loadBlock('assets/blocks/midtown.json'));
+      await settledFrame();
+      const withBlock = await ev(() => __dev.renderer.info.render.drawCalls);
       await ev(() => DEBUG.setShadows(true));
       await ev(() => DEBUG.clearBlock());
-      // ground + sky + massing, nothing else
-      return calls <= 3 ? true : calls;
+      // drawCalls, not calls: WebGPURenderer bumps info.render.calls once per
+      // render() (vendor/three.webgpu.js:24314) and Info.reset() (:7413)
+      // deliberately spares it — only dispose() zeroes it — so it is a monotonic
+      // submit counter. drawCalls is the per-frame pair: cleared by autoReset
+      // each animation frame (:5093), bumped per draw (:7384). Same switch
+      // src/debug.js:39 made for stats().
+      return withBlock - without === 1 ? true : { without, withBlock, delta: withBlock - without };
     });
 
     test('every footprint becomes a collider', async () => {

@@ -379,7 +379,13 @@ export class Player {
     this.canLock = null;
     this.requestLock = () => {
       if (this.canLock && !this.canLock()) return;
-      this.dom.requestPointerLock?.();
+      // Measured: headless Chrome with the Vulkan/SkiaRenderer WebGPU flags rejects
+      // this with WrongDocumentError, which uncaught fails the suite's no-page-error
+      // assertion. A real browser locks fine, but a stale document can throw sync too.
+      try {
+        const req = this.dom.requestPointerLock?.();
+        req?.catch?.(() => {}); // a denied lock (Esc, no focused window) is normal
+      } catch { /* the same denial, thrown instead of rejected */ }
     };
     document.addEventListener('pointerlockchange', () => {
       this.locked = document.pointerLockElement === this.dom;

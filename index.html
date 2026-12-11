@@ -103,10 +103,23 @@
       color: #eee; font: inherit; caret-color: #8fd48f;
     }
   </style>
+  <!--
+    Renderer migration: "three" is now the WebGPU build. It exports the
+    WebGPURenderer and the NodeMaterial classes but NO TSL functions — every
+    one of them (attribute, uniform, vec3, mix, Fn, storage, …) lives only in
+    three.tsl.js, measured over the r187 build — so "three/tsl" has to be its
+    own specifier rather than a subpath of the main one. three.tsl.js imports
+    only ./three.core.js relatively, but three.webgpu.js imports *and re-exports*
+    both ./three.core.js and ./three.tsl.js (bundle lines 6-9) — all three
+    vendored, md5-identical to npm — and neither exports WebGLRenderer: that
+    class exists only in three.module.js, which is why the swap is a code change
+    and not just a map edit. An import map is JSON, hence the comment lives here.
+  -->
   <script type="importmap">
     {
       "imports": {
-        "three": "./vendor/three.module.js",
+        "three": "./vendor/three.webgpu.js",
+        "three/tsl": "./vendor/three.tsl.js",
         "three/addons/": "./vendor/three/addons/"
       }
     }

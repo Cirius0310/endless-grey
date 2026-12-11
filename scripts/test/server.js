@@ -28,8 +28,54 @@ export default {
       const logPath = join(root, log);
       const logText = await readFile(logPath, 'utf8');
       const isPng = (await readFile(pngPath)).subarray(1, 4).toString() === 'PNG';
+      // PNG magic proves a file was written, not that anything was in it: a blank
+      // capture is a perfectly valid PNG, and under WebGPU the canvas readback is
+      // no longer covered by WebGL's same-task guarantee (src/ui.js). So read the
+      // bytes the server actually wrote back into the page and measure them.
+      // Non-uniformity is the claim, hence a floor of "more than one colour"
+      // rather than a brightness threshold: the empty world after harness.reset()
+      // is a sky gradient over a ground plane, measured under this group's own
+      // HARDWARE flags at meanLum 157.4 / stdLum 21.92 / 18 distinct colours.
+      // (The black-frame warning in scripts/test/harness.js is about the
+      // *composited* page.screenshot frame; the canvas backing store this button
+      // reads is not black under those flags — measured 158.78 / 24.99 / 178.)
+      const frame = await ev(async (path) => {
+        const res = await fetch(path, { cache: 'no-store' });
+        const bmp = await createImageBitmap(await res.blob());
+        const c = document.createElement('canvas');
+        c.width = bmp.width;
+        c.height = bmp.height;
+        const g = c.getContext('2d', { willReadFrequently: true });
+        g.drawImage(bmp, 0, 0);
+        const d = g.getImageData(0, 0, c.width, c.height).data;
+        let sum = 0;
+        let sum2 = 0;
+        let n = 0;
+        const colors = new Set();
+        for (let i = 0; i < d.length; i += 4) {
+          const l = 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+          sum += l;
+          sum2 += l * l;
+          n++;
+          if (colors.size < 4096) colors.add((d[i] << 16) | (d[i + 1] << 8) | d[i + 2]);
+        }
+        const mean = n ? sum / n : 0;
+        bmp.close();
+        return {
+          w: c.width,
+          h: c.height,
+          px: n,
+          meanLum: +mean.toFixed(2),
+          stdLum: +Math.sqrt(Math.max(0, sum2 / Math.max(n, 1) - mean * mean)).toFixed(2),
+          distinctColors: colors.size,
+        };
+      }, png);
       await rm(pngPath); await rm(logPath);
-      return saved.length === 2 && isPng && logText.includes('# debug log') && logText.includes('stats') ? true : saved;
+      const ok =
+        saved.length === 2 && isPng && frame.px > 0 &&
+        frame.stdLum > 0 && frame.distinctColors > 1 &&
+        logText.includes('# debug log') && logText.includes('stats');
+      return ok ? true : { saved, isPng, frame, log: logText.slice(0, 200) };
     });
 
     test('perf recorder writes a summary with frames', async () => {
@@ -45,7 +91,34 @@ export default {
       if (!file) return 'no perf file written';
       const j = JSON.parse(await readFile(join(shotsDir, file), 'utf8'));
       await rm(join(shotsDir, file));
-      return j.summary.frames > 20 && j.summary.frameMs.avg > 0 && j.samples.length > 20 ? true : j.summary;
+      // Shape, not speed — AGENTS.md: "No wall-clock performance assertions".
+      // The recorder's value is that it writes a well-formed summary of the
+      // frames that really rendered; a slow machine still owes exactly this
+      // (measured on the software rasteriser: 19 frames at avgFps 16.6 wrote a
+      // perfectly good file, and `frames > 20` failed on it). So frames/duration
+      // prove real recording happened and the field list pins the documented
+      // summary (src/ui.js stopRec). No fps floor, no frameMs ceiling — those
+      // numbers are evidence for the reader, never thresholds.
+      const s = j.summary ?? {};
+      const fm = s.frameMs ?? {};
+      const lf = s.longFrames ?? {};
+      const hm = s.heapMB ?? {};
+      const checks = {
+        startedAt: typeof s.startedAt === 'string',
+        durationSec: Number.isFinite(s.durationSec) && s.durationSec > 0,
+        frames: Number.isFinite(s.frames) && s.frames > 0,
+        avgFps: Number.isFinite(s.avgFps),
+        frameMs: ['avg', 'min', 'median', 'p95', 'p99', 'max'].every((k) => Number.isFinite(fm[k])),
+        longFrames: ['over20ms', 'over33_4ms', 'over100ms'].every((k) => Number.isFinite(lf[k])),
+        heapMB: ['start', 'end'].every((k) => Number.isFinite(hm[k])),
+        viewport: typeof s.viewport === 'string',
+        // The summary is derived from the samples and the server writes both
+        // verbatim (scripts/serve.js /save-perf), so the file carries one
+        // sample per recorded frame — structure, not rate.
+        samples: Array.isArray(j.samples) && j.samples.length === s.frames,
+      };
+      const bad = Object.entries(checks).filter(([, ok]) => !ok).map(([k]) => k);
+      return bad.length === 0 ? true : { bad, summary: s };
     });
   },
 };

@@ -48,7 +48,7 @@ import {
  * tint — glass darker than stone, base darker than crown — not per-pixel
  * detail. Vertex colors ride the existing single-material, single-draw-call
  * pipeline for free: no texture fetches, no atlas bookkeeping, no second
- * material to keep in sync with the sun cascades.
+ * material to keep in sync.
  *
  * WHAT A BUILDING IS MADE OF (one BufferGeometry, position/normal/color)
  *   walls        per-edge bands, darker at the street, lighter at the crown

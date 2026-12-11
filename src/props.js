@@ -139,9 +139,9 @@ export function createProps({ scene, solids }) {
           root.traverse((o) => {
             if (!o.isMesh) return;
             o.castShadow = true;
-            // Props receive their own shadows: a lamp post under a tree
-            // should be shaded by it, and the cost is one extra pass the
-            // cascade already pays for.
+            // Props receive their own shadows: a lamp post under a tree should
+            // be shaded by it. Inert until a shadow pass exists (the header of
+            // src/lighting.js), kept as the receiver wiring it will read.
             o.receiveShadow = true;
             const g = o.geometry;
             triangles += (g.index ? g.index.count : g.getAttribute('position').count) / 3;

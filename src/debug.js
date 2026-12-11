@@ -32,11 +32,17 @@ export function createDebug({ renderer, player, world, solids, supports, lightin
     version: '0.1.0',
 
     stats() {
+      // `info.render.calls` is submissions since the page loaded, not draws this
+      // frame: WebGPURenderer bumps it once per render() (:24314) and
+      // Info.reset() (:7413) deliberately spares it — only dispose() (:7435)
+      // zeroes it — so it climbs every frame and no `calls <= N` claim survives.
+      // `drawCalls`/`triangles` are the per-frame pair: cleared by autoReset each
+      // animation frame (:5093) and bumped per draw (:7384 / :7388).
       const info = renderer.info.render;
       return {
         fps: round(1 / avgDt, 0),
         frameMs: round(avgDt * 1000, 2),
-        drawCalls: info.calls,
+        drawCalls: info.drawCalls,
         triangles: info.triangles,
         position: {
           x: round(player.position.x),
@@ -73,6 +79,9 @@ export function createDebug({ renderer, player, world, solids, supports, lightin
         props: props.count,
         grid: world.gridOn,
         hud: hudVisible,
+        // Stored state, not rendered state: WebGPURenderer has no shadow-map
+        // pass (src/lighting.js, TODO(step: ray-traced shadows)), so these two
+        // answer with the master flag and the size/filter last asked for.
         shadows: lighting.shadowsOn,
         shadowMap: lighting.mapSize,
         interiorLight: round(getEmisLevel()),

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
+import { MeshLambertNodeMaterial } from 'three';
+import { attribute, uniform } from 'three/tsl';
 import { mergeGeometries } from './merge.js';
-import { enableSunCascades } from './sunlight.js';
 import { buildBuildingGeometry } from './facade.js';
 
 /**
@@ -24,15 +25,14 @@ import { buildBuildingGeometry } from './facade.js';
  * spiked one.
  *
  * THE MATERIAL IS SHARED, NOT PER-CHUNK
- * One MeshLambertMaterial instance is reused by every chunk mesh in the scene.
- * Two reasons, both load-bearing:
- *   - `enableSunCascades` rewrites the receiving material's `#define
- *     SUN_LIGHT_CASCADES`, which forces a shader recompile. Sharing means the
- *     rewrite happens once at construction, not once per chunk as chunks stream
- *     in — a per-chunk recompile is a visible hitch at exactly the moment the
- *     player is moving.
- *   - three.js keys its program cache on the material, so sharing keeps one
- *     compiled program for the whole city instead of one per resident chunk.
+ * One MeshLambertNodeMaterial instance is reused by every chunk mesh in the
+ * scene. Both reasons are about cost at the moment chunks stream in:
+ *   - three keys its program cache on the material, so sharing keeps one
+ *     compiled node program for the whole city instead of one per resident
+ *     chunk — and a node program is a WGSL compile, which is slower than the
+ *     GLSL one it replaced;
+ *   - the emissive colour is one shared uniform node (below), so setEmisLevel()
+ *     reaches every chunk with one assignment and no rebuild.
  *
  * VERTEX COLORS
  * Facade detail (glass, plinth, cornice, interior surfaces) is tinted per
@@ -45,8 +45,8 @@ import { buildBuildingGeometry } from './facade.js';
  * with lights x fragments), so the fixtures are geometry that carries their own
  * light. A fourth attribute, `emis`, is a single float per vertex: 0 for
  * everything that is merely lit, and a level for the ceiling luminaires and the
- * pools they throw. enableEmissiveChannel() adds it to the shader; the color is
- * one shared uniform, because there is exactly one colour temperature of
+ * pools they throw. The material's `emissiveNode` is that attribute times one
+ * shared colour uniform, because there is exactly one colour temperature of
  * interior light in the whole city and it should be tunable without touching a
  * single buffer.
  */
@@ -57,11 +57,21 @@ const MERGE_ATTRS = ['position', 'normal', 'color', 'emis'];
 const EMIS_BASE = new THREE.Color(0xffd9a8);
 
 /**
- * The one interior-light uniform, shared by every massing material: both
- * loaders' materials point their `emisColor` uniform at this same object, so
- * setEmisLevel() reaches the whole city in one assignment and no rebuild.
+ * The one interior-light colour, shared by every massing material.
+ *
+ * A vec3 uniform node, not a Color: NodeMaterial adds the emissive slot to the
+ * outgoing light as a vec3 (three.tsl.js:28277), so a vec3 multiplies the
+ * per-vertex level with no colour-space conversion node in the graph. The
+ * components are already linear working space, which is the same number the
+ * GLSL `emisColor` uniform used to carry.
+ *
+ * One node is one uniform slot, and every material built here references this
+ * same object — so setEmisLevel() reaches the whole city in one assignment and
+ * no rebuild, which is the reason the material is shared at all.
  */
-const EMIS = { value: EMIS_BASE.clone() };
+const EMIS_COLOR = uniform(
+  new THREE.Vector3(EMIS_BASE.r, EMIS_BASE.g, EMIS_BASE.b)
+).setName('emisColor');
 let emisLevel = 1;
 
 /**
@@ -72,7 +82,13 @@ let emisLevel = 1;
 export function setEmisLevel(x) {
   const v = Number(x);
   emisLevel = Number.isFinite(v) ? Math.max(0, Math.min(4, v)) : 1;
-  EMIS.value.copy(EMIS_BASE).multiplyScalar(emisLevel);
+  // In place, because the uniform node holds this Vector3 and reads it again
+  // on the next submit — the same mechanism as the ground's uNoise/uGridOn.
+  EMIS_COLOR.value.set(
+    EMIS_BASE.r * emisLevel,
+    EMIS_BASE.g * emisLevel,
+    EMIS_BASE.b * emisLevel
+  );
   return emisLevel;
 }
 
@@ -81,45 +97,22 @@ export function getEmisLevel() {
 }
 
 /**
- * Add the per-vertex emissive channel to a material's shader.
- *
- * Chain-safe exactly like enableSunCascades: an existing onBeforeCompile hook
- * keeps running after the injection, so the two rewrites compose instead of
- * overwriting each other.
- *
- * @param {THREE.Material} material a material whose geometry carries `emis`
- */
-export function enableEmissiveChannel(material) {
-  const prev = material.onBeforeCompile;
-  material.onBeforeCompile = (shader, renderer) => {
-    shader.uniforms.emisColor = EMIS;
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float emis;\nvarying float vEmis;')
-      .replace('#include <color_vertex>', '#include <color_vertex>\n\tvEmis = emis;');
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying float vEmis;\nuniform vec3 emisColor;')
-      .replace(
-        '#include <emissivemap_fragment>',
-        '#include <emissivemap_fragment>\n\ttotalEmissiveRadiance += vEmis * emisColor;'
-      );
-    if (prev) prev.call(material, shader, renderer);
-  };
-  return material;
-}
-
-/**
- * The city massing material: vertex-colored, lit, casts and receives the
- * cascaded sun. Create one per scene and share it.
+ * The city massing material: vertex-colored, lit, and carrying the interior
+ * emissive channel as a node graph. Create one per scene and share it.
  */
 export function createMassingMaterial() {
   // The facade detail rides vertex colors (src/facade.js); the material tints
   // nothing itself, so the attribute is the color.
-  const material = new THREE.MeshLambertMaterial({ vertexColors: true });
-  // 3-cascade sun shadow (src/sunlight.js): the massing both casts and
-  // receives — building-on-building shadow is the point of the city rig.
-  enableSunCascades(material);
-  // Interior fixtures (step 7): both rewrites chain, order irrelevant.
-  enableEmissiveChannel(material);
+  const material = new MeshLambertNodeMaterial({ vertexColors: true });
+  // Interior fixtures (step 7): the per-vertex level times the shared colour.
+  // The node is read in the fragment stage, where `attribute('emis')` builds
+  // its own varying (three.tsl.js:12194) — the vertex→fragment leg the GLSL
+  // injection wrote by hand — so the buffers stay one float per vertex.
+  material.emissiveNode = attribute('emis').mul(EMIS_COLOR);
+  // Inert under WebGPURenderer (a caster is drawn only when the material
+  // supplies `castShadowNode`, three.webgpu.js:25922, and mesh.castShadow is
+  // never read); kept because it is the caster wiring the ray-traced pass
+  // will read, like ground.receiveShadow in src/world.js.
   material.shadowSide = THREE.DoubleSide;
   return material;
 }

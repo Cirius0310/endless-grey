@@ -80,6 +80,21 @@ const browser = await puppeteer.launch({
     '--no-sandbox',
     '--disable-dev-shm-usage',
     '--enable-unsafe-swiftshader', // software WebGL in headless/no-GPU environments
+    // Gates navigator.gpu headlessly; without it WebGPURenderer.init() catches
+    // the missing adapter and silently falls back to WebGL2 (three.webgpu.js
+    // :23149). Not `--use-angle=vulkan` — measured, that makes WebGPU canvas
+    // presentation black and loses the device.
+    '--enable-unsafe-webgpu',
+    // The ANGLE-GL backend pair, so this launch matches the suite's HARDWARE set
+    // (scripts/test/harness.js:66-72). Measured on a headless Chrome flag matrix:
+    // with no --use-gl/--use-angle Chrome defaults the GPU process to Vulkan,
+    // Dawn's external instance is dropped ("A valid external Instance reference
+    // no longer exists"), and the page presents every pixel as srgba(0,0,0,0)
+    // while DEBUG.stats() still cheerfully reports fps 54 / drawCalls 20 with
+    // two `OperationError: Instance dropped in popErrorScope`. With the pair the
+    // canvas presents: meanLuminance 182.38, nonZeroBytes 131072.
+    '--use-gl=angle',
+    '--use-angle=gl',
     '--hide-scrollbars',
     '--mute-audio',
   ],

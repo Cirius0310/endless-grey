@@ -1,4 +1,3 @@
-import * as THREE from 'three';
 import { PLAYER_RADIUS } from './player.js';
 
 /**
@@ -350,7 +349,8 @@ export function createDevConsole({ player, world, solids, lighting, debugApi, ui
     },
     light: {
       usage:
-        'shadows on|off | map 512..4096 | filter basic|pcf|soft | radius n | sun az el | int sun hemi | panels x',
+        'shadows on|off | map N | filter basic|pcf|soft | radius n | sun az el | int sun hemi | panels x' +
+        '   (map/filter/radius are stored only — no shadow-map pass under WebGPU yet, step: ray-traced shadows)',
       desc: 'sun, shadow and interior-light controls',
       run(args) {
         const sub = (args[0] ?? '').toLowerCase();
@@ -361,25 +361,19 @@ export function createDevConsole({ player, world, solids, lighting, debugApi, ui
           print(`shadows ${debugApi.stats().shadows ? 'on' : 'off'}`);
         } else if (sub === 'map') {
           debugApi.setShadowMap(needNum(args, 1, 'size'));
-          print(`shadow map ${debugApi.stats().shadowMap}`);
+          print(`shadow map ${debugApi.stats().shadowMap} — superseded: stored, no pass reads it`);
         } else if (sub === 'filter') {
           const t = (args[1] ?? '').toLowerCase();
-          // r186+: PCFShadowMap *is* the soft Vogel-disk filter (kernel width =
-          // radius); PCFSoftShadowMap is deprecated and falls back to unfiltered
-          // Basic, so "soft" means PCF with a wider kernel.
-          const presets = {
-            basic: [THREE.BasicShadowMap, 1],
-            pcf: [THREE.PCFShadowMap, 1],
-            soft: [THREE.PCFShadowMap, 4],
-          };
-          if (!(t in presets)) throw new Error('filter: expected basic|pcf|soft');
-          const [type, radius] = presets[t];
-          lighting.setFilter(type);
-          lighting.setRadius(radius);
-          print(`shadow filter ${t} (radius ${lighting.radius})`);
+          // Names only: each used to hand lighting.setFilter() a
+          // renderer.shadowMap.type constant, and the WebGPU backend never reads
+          // that field (three.webgpu.js:23039). The three names still parse, so
+          // a command typed against the old rig gets an answer, not an error.
+          if (!['basic', 'pcf', 'soft'].includes(t)) throw new Error('filter: expected basic|pcf|soft');
+          lighting.setFilter(t);
+          print(`shadow filter ${t} — superseded: nothing filters until the ray-traced pass`);
         } else if (sub === 'radius') {
           lighting.setRadius(needNum(args, 1, 'n'));
-          print(`shadow radius ${lighting.radius}`);
+          print(`shadow radius ${lighting.radius} — superseded: nothing blurs yet`);
         } else if (sub === 'sun') {
           const az = args[1] !== undefined ? needNum(args, 1, 'az') : null;
           const el = args[2] !== undefined ? needNum(args, 2, 'el') : null;
@@ -399,7 +393,8 @@ export function createDevConsole({ player, world, solids, lighting, debugApi, ui
           print(`interior light x${v}`);
         } else {
           print(
-            'light shadows on|off | map N | filter basic|pcf|soft | radius n | sun az el | int sun hemi | panels x'
+            'light shadows on|off | map N | filter basic|pcf|soft | radius n | sun az el | int sun hemi | panels x' +
+              '  (map/filter/radius are stored only — no shadow-map pass under WebGPU yet)'
           );
         }
       },
