@@ -5,15 +5,19 @@ draw call, no lights, no textures — fog does all the work of making the
 horizon disappear. Built to be a blank canvas: add details later without
 touching the movement or debug plumbing.
 
-The blank canvas got filled in: real OSM footprints (step 2), a cascaded sun
-(step 3), chunk streaming (step 4), detailed facades with **doors you can walk
-through** (step 5), **buildings you can climb** — stacked floors, U-turn stairs
-and railings, the player's feet riding the same plan the geometry is drawn from
-(step 6), interiors that are **lit** by their own ceiling fixtures, with falloff
-and a density that survives a real footprint (steps 7–9), and **gravity, jumping
-and falling** (step 10). You can now walk into a building, climb it, and fall off
-the edge of it. The sections below are kept in build order, so each step's
-measurements stay readable against the step that produced them.
+The blank canvas got filled in: real OSM footprints (step 2), a sun with a
+cascaded shadow rig (step 3 — since deleted, see *Lighting & shadows*), chunk
+streaming (step 4), detailed facades with **doors you can walk through** (step 5),
+**buildings you can climb** — stacked floors, U-turn stairs and railings, the
+player's feet riding the same plan the geometry is drawn from (step 6), interiors
+that are **lit** by their own ceiling fixtures, with falloff and a density that
+survives a real footprint (steps 7–9), **gravity, jumping and falling** (step 10),
+sourced models in the scene (step 11), and a **WebGPU renderer** the sun can be
+traced through (step 12). You can now walk into a building, climb it, and fall off
+the edge of it. **Shadows are the next step (13)**, and they come back ray-traced
+rather than as a map. The sections below are kept in build order, so each step's
+measurements stay readable against the step that produced them — and a step whose
+rig has since been replaced says so where it stands.
 
 ## Run
 
@@ -84,63 +88,84 @@ blurred world) offers **Start** and **Settings**.
 
 ## Lighting & shadows
 
-`src/lighting.js` is the project's light rig and shadow strategy — the cheapest
-*real* shadow system three.js supports, built instancing-ready:
+`src/lighting.js` is the whole light rig, and it is two lights: **one
+`DirectionalLight` sun at intensity 2.2** and **one `HemisphereLight` fill at
+1.0** (sky `#bdbdbd`, ground `#8f8f8f`). Forward cost scales with lights ×
+fragments, so two is the floor — the hemisphere is nearly free — and the `shadows`
+test group pins that inventory exactly, because the pass below is written against
+a scene where nothing else is a light.
 
-- **One shadow-casting sun + one hemisphere fill.** Forward cost scales with
-  lights × fragments, so two lights is the floor (hemisphere is nearly free);
-  each shadow-casting light adds caster passes + a receiver lookup, so we keep
-  exactly one.
-- **Three cascades fitted to view-frustum slices** (`src/sunlight.js`, adapted
-  from the three.js r187 `SunLight`/`SunLightShadow` addon, MIT). Each cascade
-  slices the view frustum by depth (25 m / 100 m / 450 m), takes the bounding
-  sphere of that slice — rotation-stable, so turning the camera cannot make
-  shadows crawl — and snaps its centre to the texel grid in light space. On
-  2048² cells that is **4 cm / 16 cm / 71 cm per texel**: glued contacts at the
-  player, street-canyon shadows at walking distance, and a skyline band the fog
-  veils anyway. The atlas is 3×2048² ≈ 96 MB of depth, *less* than the single
-  4096² map (128 MB) this replaced. The vendored renderer already shipped the
-  shader/renderer half of sun cascades; the missing class half lives in
-  `src/sunlight.js`, and `enableSunCascades()` rewrites the chunk's hard-coded
-  `#define SUN_LIGHT_CASCADES 2` on each receiving material.
-- **First-hit depth map, no biases.** Casters render `DoubleSide`, so the map
-  stores the first surface each light ray hits. The default `BackSide` pass
-  stores the far face instead, and at a ground contact that exit point
-  converges onto the receiver — the depth margin collapses and the shadow
-  detaches from its caster's base (peter-panning). With first-hit depth,
-  `bias` and `normalBias` both stay at 0 (they were the peter-pan sources) and
-  contacts stay glued from steep to grazing suns.
-- **Who receives.** The ground and the city massing receive: building-on-
-  building shadow is the point of the city rig, and with a first-hit map a lit
-  facade compares against its own exact depth, so the coplanar-texel dither
-  never appears (measured: shadow coverage identical to `receiveShadow = false`
-  to two decimals, at bias 0). Hand-placed boxes still cast only — the test
-  suite pins that, because their thin silhouettes sit exactly on the dither's
-  edge case.
-- **Fitted, snapped, throttled.** `shadowMap.autoUpdate = false` plus
-  `needsUpdate` when the player crosses a 4 cm grid step or solids change.
-  Standing still costs **zero** shadow draw calls; walking refits the three
-  cascades (three caster passes, one per cascade).
-- **PCF filtering** (5-tap Vogel disk, width = `light radius` texels) per
-  cascade cell — the 2-texel penumbra also hides the coarse far cascades' texel
-  steps — without the extra blur passes of `PCFSoftShadowMap` or the bleeding
-  of `VSM`.
-- The ground is a `MeshLambertMaterial` (lit, shadow-receiving) with the
-  procedural grain + grid injected via `onBeforeCompile`, so it keeps its one
-  draw call while now reacting to light. Boxes cast; the ground receives.
+**The renderer is `WebGPURenderer` (step 12), and that is why the rig is this
+small.** The sun used to be a `SunLight`: three cascades fitted to slices of the
+view frustum, packed in one 3×2048² atlas, snapped to the texel grid in light
+space and refitted when the player crossed a 4 cm step (`src/sunlight.js`,
+adapted from the r187 `SunLight` addon). Not one piece of that survives the
+migration:
+
+- `SunLight` never called `Light.registerNode()`, so `LightsNode` dropped it with
+  `Light node not found` (`three.tsl.js:35221`) and its 2.2 intensity simply did
+  not exist — the frame was lit by the hemisphere alone, at every sun elevation.
+- The fit was driven by `WebGLShadowMap`, which is not in this build.
+  `renderer.shadowMap` still exists, and it is a plain three-key config object
+  (`{enabled, transmitted, type}`, `three.webgpu.js:23039`, `enabled: false` by
+  default) the backend reads only for the lighting cache key: there is no pass to
+  consult it, so its runtime value witnesses nothing.
+- The material half was an `onBeforeCompile` rewrite of
+  `#define SUN_LIGHT_CASCADES`. `WebGPURenderer` never calls that hook — the
+  string occurs nowhere in `three.webgpu.js` — so the injection was dead code
+  that silently drew nothing. The ground's GLSL grain and the city's emissive
+  channel had the same problem, and both are TSL node graphs now
+  (`MeshLambertNodeMaterial` `colorNode` / `emissiveNode` over named uniform
+  nodes, in `src/world.js` and `src/massing.js`) — the same maths on the path the
+  node backend actually compiles.
+
+So `src/sunlight.js` is deleted rather than parked: keeping the classes would
+have kept a sun that lights nothing. **What renders today is a lit, unshadowed
+scene** — no atlas, no cascade, no bias, no penumbra. Both lights reach the
+shader; nothing darkens anything else.
+
+### Shadows come back as a traced mask (step 13)
+
+Not a map, because a browser cannot reach the RT cores at all:
+
+- WebGL 2 tracks GLES 3.0, which predates ray queries; the WebGPU ray-tracing
+  proposal (gpuweb#535) is unshipped; Dawn ships no ray-query entry points. RT
+  cores are reachable only from native Vulkan/DX12/Metal, so the only compute a
+  page can get is **compute on the shader cores**.
+- Measured on the RTX 4080 SUPER (~7.7 TFLOP/s): brute-force Möller–Trumbore over
+  262144 rays costs **0.30 ms at T=256, 4.58 ms at T=4096 and 19.64 ms at
+  T=16384** per dispatch. That is enough for a full-screen mask once a BVH cuts
+  the ray×triangle pair count — and the pair count is exactly what the
+  brute-force number is paying for, which is why the CPU-built BVH over resident
+  geometry is the load-bearing half of the step and not an optimisation of it.
+- The pass writes one screen-space mask, **R = sun visibility, G = AO**, and runs
+  as raw WGSL on `renderer.backend.device`. TSL's `computeAsync` was ruled out
+  for it: it threw `RangeError` on `createBuffer` with `mappedAtCreation`.
+- The wiring it will read is already in the tree and currently inert —
+  `castShadow` / `receiveShadow` / `shadowSide` on the sun, the ground, the
+  massing and the hand-placed boxes (`src/lighting.js`, `src/world.js`,
+  `src/massing.js`, `src/solids.js`), plus the on/off flag the settings pane
+  persists. The `shadows` group states the absence out loud (no light holds a
+  rendered map, `getViewportCount()` is still 1) so "there are no shadows" stays
+  a recorded fact rather than a silent gap.
 
 Tune it live with the **`light`** console command or the settings pane:
 
 ```
-light shadows on|off        master shadow toggle
-light map 512..4096         shadow-map resolution
-light filter basic|pcf|soft shadow filtering
-light sun <az> <el>         sun direction (degrees)
-light int <sun> <hemi>      light intensities
+light shadows on|off        master toggle — stored, and sun.castShadow follows it
+light sun <az> <el>         sun direction (degrees); what the trace will aim at
+light int <sun> <hemi>      light intensities (2.2 / 1.0 by default)
 light panels 0..4           interior ceiling fixtures (0 = off)
+light map 256..4096         superseded: clamped and stored, nothing sizes
+light filter basic|pcf|soft superseded: echoed back, nothing filters
+light radius 0..8           superseded: clamped and stored, nothing blurs
 ```
 
-Shadows on/off and sun elevation persist to localStorage with the rest.
+Shadows on/off and sun elevation persist to localStorage with the rest. The three
+superseded knobs still answer — `map` and `radius` with a clamped number, `filter`
+with the name echoed back — and print "superseded" beside the answer, so a command
+typed against the old rig gets an explanation instead of a silent no-op — and the
+`shadows` group pins that the string is there.
 
 ## Controls & feel
 
@@ -191,13 +216,14 @@ A small center crosshair is always on (hidden together with the panel via
 ## Performance
 
 - 1 draw call for the ground (2 with the sky-gradient background quad):
-  a `MeshLambertMaterial` carrying the procedural grain, the optional grid and
-  linear fog in one pass (injected via `onBeforeCompile`). No post-processing,
-  pixel ratio clamped to 2, delta-time clamped so tab switches never teleport
-  you.
-- Shadows add a caster pass only while moving: standing still is 2–3 draw
-  calls total; walking with boxes adds one caster pass per caster group (one
-  for a single box, still one once instanced). See *Lighting & shadows*.
+  a `MeshLambertNodeMaterial` whose `colorNode` carries the procedural grain and
+  the optional grid in one pass; the linear fog is the material's `fog: true`
+  plus `scene.fog`, not part of the graph. No post-processing, pixel ratio
+  clamped to 2, delta-time clamped so tab switches never teleport you.
+- There is no shadow caster pass today, so nothing is added while walking: the
+  cost is the scene's own meshes and however many props are placed. What the
+  traced pass will add is one compute dispatch plus one fullscreen composite, and
+  the number that decides its budget is measured in *Lighting & shadows*.
 - The sky is a 1×256 equirect gradient whose v=0.5 row is exactly the fog
   colour, so ground and sky meet seamlessly at any yaw.
 - The ground shader adds world-locked value-noise mottling (±6%, two octaves,
@@ -222,7 +248,7 @@ group starts from a fresh `?ui=0` page with default settings, so a filtered run
 sees exactly what a full run sees. `AGENTS.md` covers the conventions for
 writing them.
 
-89 assertions in 13 groups: movement math (walk/run/diagonal speeds, axis
+100 tests in 14 groups: movement math (walk/run/diagonal speeds, axis
 directions, yaw-only movement, braking), camera (look signs, pitch clamp,
 sensitivity hotkeys + clamps, FOV kick), collision (head-on stop, wall slide,
 non-penetration invariant, inside-box escape, corridor gap, empty-world
@@ -252,12 +278,17 @@ slab lit along its length — the assertions the old bounding-box lattice fails)
 a walk off a 3.4 m deck landing exactly on the apron below at over 9 m/s, a 30 m
 drop reaching terminal velocity and *still* landing exactly, and ten 0.17 m
 risers walked down without a single airborne frame),
-lighting/shadows (sun casts, ground + boxes receive/cast, shadow
-toggle, map-size clamp, sun direction, `light` console group
-with the shadow pass), the sourced-asset loader (a GLB decodes, its relative
-texture resolves, scale lands in metres, a sinking model is seated, its collider
-stops the player at face + radius, clear removes mesh and collider together, the
-parse cache holds, a failed load is not cached), chunk streaming (grid consistency, one-chunk-per-
+lighting/shadows (the page really got the WebGPU backend and not the silent
+WebGL2 fallback, the sun is a `DirectionalLight` at 2.2 with a `HemisphereLight`
+beside it and nothing else in the scene, `setSun(az, el)`'s unit vector read back
+by inverse trigonometry, the toggle moving `sun.castShadow` and `stats()`
+together, the caster wiring surviving inert, map size and penumbra clamped and
+*stored* rather than rendered, the `light` console group, and a last test that
+asserts shadows are **absent** until the traced pass lands), the sourced-asset
+loader (a GLB decodes, its relative texture resolves, scale lands in metres, a
+sinking model is seated, its collider stops the player at face + radius, clear
+removes mesh and collider together, the parse cache holds, a failed load is not
+cached), chunk streaming (grid consistency, one-chunk-per-
 building, resident fraction, spike/stream geometry equality, collider residency
 and eviction leaks, hysteresis, build budget, grid re-chunking, missing tiles),
 menu (shows on load, Start hides it, settings pane
@@ -271,11 +302,15 @@ uncaught page errors across the run.
 Exits non-zero on any failure. Uses its own server on port 8097
 (`TEST_PORT=…` to change) so it never collides with a dev server.
 
-It asks Chrome for hardware WebGL and prints the renderer it got, because the
-suite is frame-rate bound in places — the streaming build queue drains one chunk
-per frame, and the same Midtown load measures 1.1 s at 60 fps against 20.5 s at
-3 fps on SwiftShader. `TEST_GL=software` forces the rasteriser; it is the
-fallback a machine with no GPU gets whether or not it asks.
+It asks Chrome for the real GPU — headless Chrome will not pick one on its own —
+and prints the WebGL renderer string it got, because the suite is frame-rate bound
+in places: the streaming build queue drains one chunk per frame, and the same
+Midtown load measures 1.1 s at 60 fps against 20.5 s at 3 fps on SwiftShader.
+`TEST_GL=software` forces the rasteriser; it is the fallback a machine with no GPU
+gets whether or not it asks. The flag pair matters for more than speed now that
+the renderer is WebGPU: without it the page can silently drop to the WebGL2
+backend, so the `shadows` group's first test asserts `backend.isWebGPUBackend`
+before any other claim in the suite is believed.
 
 What the suite deliberately does **not** measure is speed. There is no fps and
 no heap-growth assertion: headless Chrome renders through SwiftShader, so the
@@ -321,12 +356,14 @@ Verified headlessly: head-on stop lands exactly on face + radius, diagonal
 approach slides along the face plane, clear restores free movement.
 
 Next city steps, in order: ~~instancing pipeline~~ → **real-block spike** (done,
-below) → ~~shadow strategy for a city~~ → **chunk streaming** (done, step 4
+below) → ~~shadow strategy for a city~~ (done as step 3, then deleted by step 12;
+the strategy that returns is traced, step 13) → **chunk streaming** (done, step 4
 below) → **detailed facades + walk-in doors** (done, step 5 below) → **interior
 verticality** (done, step 6 below) → **interior lighting** (done, step 7 below) → **light falloff** (done, step 8
 below) → **lighting density** (done, step 9 below) → **gravity, jumping and
-falling** (done, step 10 below) → **the asset pipeline** (done, step 11 below)
-→ sourced-asset dressing (next).
+falling** (done, step 10 below) → **the asset pipeline** (done, step 11 below) →
+**the WebGPU renderer** (done, step 12 — *Lighting & shadows* above) → **ray-traced
+shadows** (step 13, next) → sourced-asset dressing.
 
 The asset pipeline came next because sourced-asset dressing is not actionable
 without it. Three blockers were checked against the repo before starting; all
@@ -444,8 +481,11 @@ original "instancing pipeline" note should have said.
   beyond 40 m cast nothing, the ESB's top sat behind the shadow camera's near
   plane at every sun elevation tested (−40 m at el 18° up to −311 m at el 80°),
   and only 6–17 of 145 buildings ever entered the volume. The massing also
-  received no shadows. `src/sunlight.js` replaces the single fitted volume with
-  view-frustum cascades; the massing now receives. See "Step 3: city shadows".
+  received no shadows. `src/sunlight.js` replaced the single fitted volume with
+  view-frustum cascades and the massing began to receive. *(Step 12 deleted that
+  rig along with the renderer it was fitted by, so nothing casts today; see "Step
+  3: city shadows" for the measurements, and the Lighting & shadows section for
+  what replaces it.)*
 - **View budget contradicts the goal.** `far = 600`, `Fog(60, 380)`. Fine for an
   endless plain; a city has kilometre sightlines. Raising it is trivial but it
   is what makes streaming and LOD mandatory, so it should be deliberate.
@@ -456,6 +496,13 @@ original "instancing pipeline" note should have said.
   warning rather than silently dropped.
 
 ## Step 3: city shadows — the cascaded sun
+
+*(Superseded by step 12. The migration to `WebGPURenderer` deleted the rig —
+`SunLight` registers no light node, the fit was driven by `WebGLShadowMap`, and
+the material half rode `onBeforeCompile`, which that renderer never calls — so
+the measurements below describe a system that is no longer in the tree. They are
+kept because they are the reason the rig that returns is a traced mask rather
+than a bigger map; see the Lighting & shadows section above.)*
 
 The first deliverable was measurement, not a fix. Frustum-projecting all 145
 footprints through the old rig's live shadow-camera matrix (az 180°, el
@@ -879,11 +926,12 @@ So the light is **geometry that emits**, carried by a per-vertex float attribute
   face is written with `EMIS_PANEL = 1`; the pool it throws on the floor is
   written with `EMIS_POOL = 0.16` — light *landing*, not a source, so the two
   never read at the same strength. Everything else is `0`.
-- `src/massing.js` adds `enableEmissiveChannel(material)`, which injects an
-  `attribute float emis` / `varying float vEmis` pair and adds
-  `vEmis * emisColor` to `totalEmissiveRadiance`. It **chains** rather than
-  replaces `onBeforeCompile`, the same way `enableSunCascades` rewrites the sun
-  define — both injections ride one program.
+- `src/massing.js` puts the channel on the material. It shipped as an
+  `onBeforeCompile` injection — `attribute float emis` / `varying float vEmis`,
+  added to `totalEmissiveRadiance` — and step 12 replaced that with
+  `material.emissiveNode = attribute('emis').mul(EMIS_COLOR)`, because
+  `WebGPURenderer` never calls the hook. Same maths, and the vertex→fragment leg
+  is built by TSL now instead of written by hand.
 - `emisColor` is **one shared uniform** (`0xffd9a8`, warm white) rather than a
   per-vertex colour, because the whole point is that the level is adjustable at
   runtime without rebuilding a single buffer. `setEmisLevel(x)` clamps to
@@ -1597,8 +1645,10 @@ an unrefcounted cache is unbounded.
   though — the refcounted cache releases a URL when its last placement is
   cleared, which is the hook a streaming step would hang chunk eviction on. What
   is missing is the per-chunk placement list that would call it.
-- **No shadow-receive tuning.** Props both cast and receive with the rig's
-  defaults; contact with the street is whatever the cascade bias gives.
+- **No shadow tuning, and nothing to tune yet.** Props carry `castShadow` and
+  `receiveShadow` like every other mesh, but no pass reads them (step 12 deleted
+  the rig, step 13 is the traced one), so a prop's contact with the street is
+  lit-only today.
 - **Texture resolution is fixed at 1k** by the fetcher's default. `--res=2k`
   exists and nothing selects per-object.
 
@@ -1638,7 +1688,7 @@ sparkline with 60/30 fps guide lines (redrawn every frame while visible).
 | `DEBUG.walkFor(seconds, {run})` | hold W for N s, returns `{distance, avgSpeed}` |
 | `DEBUG.setSpeeds({walk, run})` | retune speeds live |
 | `DEBUG.setHeadBob(on)` / `DEBUG.setGrid(on)` / `DEBUG.setHud(on)` | toggles |
-| `DEBUG.setShadows(on)` / `DEBUG.setShadowMap(n)` / `DEBUG.setSun(az, el)` | lighting |
+| `DEBUG.setShadows(on)` / `DEBUG.setShadowMap(n)` / `DEBUG.setSun(az, el)` | lighting (`setShadowMap` clamps and stores — no pass reads it yet) |
 | `DEBUG.loadBlock(path)` / `DEBUG.clearBlock()` | spike block (whole asset, 1 draw call) |
 | `DEBUG.loadCity(path?)` / `DEBUG.clearCity()` | streamed city; resolves with the cost record |
 | `DEBUG.streamStats()` / `DEBUG.streamResident()` | streaming cost record / resident chunks |
@@ -1646,8 +1696,11 @@ sparkline with 60/30 fps guide lines (redrawn every frame while visible).
 | `DEBUG.setStreamGridSize(n)` | re-chunk a monolithic asset (tilesets refuse) |
 | `DEBUG.screenshot()` / `DEBUG.startRec()` / `DEBUG.stopRec()` | panel actions |
 
-`window.__dev` exposes `{renderer, scene, camera, player, world, lighting,
-solids, block, stream, menu, console}` for deeper poking from `--eval`.
+`window.__dev` exposes `{renderer, backend, scene, camera, player, world,
+lighting, solids, supports, block, stream, props, menu, console}` for deeper
+poking from `--eval`. `backend` is the migration's canary:
+`backend.isWebGPUBackend` is false whenever `init()` silently fell back to
+WebGL2, which no other observable reveals.
 
 ## Screenshots & scripted actions (headless)
 
@@ -1669,13 +1722,14 @@ Flags: `--url --w --h --tp x,z --look yaw,pitch --walk s --run --wait ms
 
 ```
 index.html          page, import map, HUD/hint/panel DOM
-src/main.js         renderer + loop + wiring + query params
-src/world.js        ground quad, lit shader (grid + fog), endless follow
-src/lighting.js     sun + hemisphere, fitted/snapped/throttled shadow camera
+src/main.js         WebGPURenderer (async init + backend canary) + loop + wiring
+src/world.js        ground quad, lit node material (grain + grid + fog), follow
+src/lighting.js     sun + hemisphere fill; the shadow knobs it stores, not renders
 src/solids.js       static AABB colliders + circle resolution (city step 1)
 src/geo.js          world frame: lat/lon -> metres, ring cleanup (city step 2)
 src/block.js        spike block loader: whole asset, one merged mesh
-src/massing.js      shared chunk build + material + emissive channel (step 7)
+src/massing.js      shared chunk build + material + emissive channel (step 7,
+                    a node graph since step 12)
 src/facade.js       facade detail, door planning, enterable buildings (step 5)
                     quad/fan emitters, light pools (step 8)
 src/interior.js     interior planning: floors, U-turn stair, railings (step 6)
@@ -1684,7 +1738,6 @@ src/supports.js     walkable-surface registry: what the feet stand on (step 6)
 src/chunks.js       chunk grid + the membership rule the fetcher shares
 src/stream.js       chunk streaming: residency, hysteresis, tile fetch, eviction
 src/props.js        sourced models: GLB load, per-family scale, seating (step 11)
-src/sunlight.js     cascaded sun shadow rig (city step 3)
 src/menu.js         title menu: Start / Settings pane / pause-on-unlock
 src/console.js      developer console: command language + history + tab-completion
 src/player.js       first-person controller (input, movement, bob)
@@ -1702,7 +1755,9 @@ scripts/fetch-assets.js CC0 models + PBR textures -> assets/models/ (step 11)
 scripts/measure-props.js  GLB bounds in file units, read from the binary
 launch.sh           double-clickable launcher
 assets/testfix/     committed GLB fixtures for the props group (36 KB)
-vendor/             three.js module build (r187) + addons/ (GLTFLoader, step 11)
+vendor/             three.js WebGPU build (r187: three.webgpu.js + three.tsl.js,
+                    three.core.js; three.module.js unused but kept) + addons/
+                    (GLTFLoader, step 11)
 shots/              screenshot/perf/debug-log artifacts + examples
 AGENTS.md           working conventions for agents (tests, commits, style)
 ```

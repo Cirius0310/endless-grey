@@ -51,7 +51,7 @@ export default {
       // deliberately spares it — only dispose() zeroes it — so it is a monotonic
       // submit counter. drawCalls is the per-frame pair: cleared by autoReset
       // each animation frame (:5093), bumped per draw (:7384). Same switch
-      // src/debug.js:39 made for stats().
+      // src/debug.js:45 made for stats().
       return withBlock - without === 1 ? true : { without, withBlock, delta: withBlock - without };
     });
 

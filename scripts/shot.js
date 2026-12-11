@@ -86,7 +86,7 @@ const browser = await puppeteer.launch({
     // presentation black and loses the device.
     '--enable-unsafe-webgpu',
     // The ANGLE-GL backend pair, so this launch matches the suite's HARDWARE set
-    // (scripts/test/harness.js:66-72). Measured on a headless Chrome flag matrix:
+    // (scripts/test/harness.js:73-79). Measured on a headless Chrome flag matrix:
     // with no --use-gl/--use-angle Chrome defaults the GPU process to Vulkan,
     // Dawn's external instance is dropped ("A valid external Instance reference
     // no longer exists"), and the page presents every pixel as srgba(0,0,0,0)

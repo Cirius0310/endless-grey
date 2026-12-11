@@ -5,9 +5,8 @@
  * A city "based on a real city" has a real coordinate system attached to it
  * (latitude/longitude). Deciding how that maps onto the renderer's axes is a
  * one-line change now and a rewrite later, because it leaks into: every asset
- * origin, every collider, the shadow-camera fit, the streaming tile grid and
- * the fog range. So it is written down once, here, and nothing else may
- * invent its own conversion.
+ * origin, every collider, the streaming tile grid and the fog range. So it is
+ * written down once, here, and nothing else may invent its own conversion.
  *
  * THE FRAME
  *   - 1 world unit = 1 metre, everywhere. No exceptions, no "cm" fudges.

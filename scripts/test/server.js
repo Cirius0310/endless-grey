@@ -33,12 +33,20 @@ export default {
       // no longer covered by WebGL's same-task guarantee (src/ui.js). So read the
       // bytes the server actually wrote back into the page and measure them.
       // Non-uniformity is the claim, hence a floor of "more than one colour"
-      // rather than a brightness threshold: the empty world after harness.reset()
-      // is a sky gradient over a ground plane, measured under this group's own
-      // HARDWARE flags at meanLum 157.4 / stdLum 21.92 / 18 distinct colours.
-      // (The black-frame warning in scripts/test/harness.js is about the
-      // *composited* page.screenshot frame; the canvas backing store this button
-      // reads is not black under those flags — measured 158.78 / 24.99 / 178.)
+      // rather than a brightness threshold. The empty world after harness.reset()
+      // is a sky gradient over a ground plane, and the two measurements of it are
+      // of different quantities: this button's own path (PNG written by the
+      // server, decoded back in the page under this group's HARDWARE flags) gives
+      // meanLum 157.4 / stdLum 21.92 / 18 distinct RGB triples, while the direct
+      // canvas probe harness.js:59 records the same picture at meanLum 157.26 /
+      // stdLum 21.87 / 18 distinct with every pixel non-zero. 18 is a count of
+      // exact colours in a smooth gradient, not of shading steps — which is why
+      // the assertion is "more than one" and not a floor on either figure.
+      // (The black-frame warning in harness.js is about the *composited*
+      // page.screenshot frame, a third quantity: meanLum 9.26 under the Vulkan
+      // pair, or meanLum 158.66 / 178 distinct under shot.js's own flags,
+      // harness.js:63-65. Neither belongs here — the canvas backing store this
+      // test reads is not black under these flags.)
       const frame = await ev(async (path) => {
         const res = await fetch(path, { cache: 'no-store' });
         const bmp = await createImageBitmap(await res.blob());

@@ -46,9 +46,9 @@ export function createSolids(scene) {
   const colliders = [];
   const meshes = [];
   const material = new THREE.MeshLambertMaterial({ color: 0x8a8a8a });
-  // Cast from every face so the shadow depth map stores the FIRST surface the
-  // light hits on each ray (nearest depth wins the depth test). With the
-  // default BackSide pass the map holds the exit face instead, and where a
+  // Cast from every face, so that when a pass does read this the buffer holds
+  // the FIRST surface the light hits on each ray (nearest depth wins the depth
+  // test). The default BackSide would hold the exit face instead, and where a
   // caster meets the ground that exit point converges onto the receiver: the
   // depth margin collapses and the contact breaks into a detached lit seam.
   // Inert under WebGPURenderer now — the cascade rig that needed a first-hit
@@ -56,12 +56,14 @@ export function createSolids(scene) {
   // shadowSide nor mesh.castShadow — kept as the caster wiring the ray-traced
   // pass will read.
   material.shadowSide = THREE.DoubleSide;
-  // Solids cast but do not RECEIVE shadows. A caster's lit face is coplanar
-  // with its own texels in the map, so its PCF taps compare depth against
-  // itself and the per-pixel rotated Vogel disk averages that equality into
-  // a woven dither; no bias removes it (equality is exact), and normalBias
-  // re-opens the contact seam. Only the ground receives, where the first-hit
-  // map has a metres-wide margin at every contact.
+  // Solids cast but do not RECEIVE shadows. That rule is a leftover of the
+  // deleted cascade rig and is kept because the traced pass inherits it: a
+  // caster's lit face is coplanar with its own texels in the map, so its PCF
+  // taps compared depth against itself and the per-pixel rotated Vogel disk
+  // averaged that equality into a woven dither; no bias removed it (equality
+  // is exact), and normalBias re-opened the contact seam. Only the ground
+  // received, where the first-hit map had a metres-wide margin at every
+  // contact.
 
   const api = {
     get count() {

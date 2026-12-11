@@ -79,7 +79,7 @@ reload per group you select.
 | `interior` | floors, U-turn stair, supports, gravity, vertical resolve | <1 s |
 | `interior-light` | fixture/pool planning, the `emis` channel, light A/B | <1 s |
 | `props` | GLB loader: decode, scale, seating, collider, parse cache | 3 s |
-| `shadows` | cascaded sun rig, shadow toggles, `light` console group | <1 s |
+| `shadows` | WebGPU backend assertion, light inventory, caster wiring, clamps stored not rendered, `light` console group | <1 s |
 | `ui` | HUD/grid hotkeys, footsteps, resize | 1 s |
 | `persistence` | localStorage settings, query params | 1 s |
 | `server` | static routing, traversal guard, screenshot + perf writes | 1 s |
@@ -92,9 +92,13 @@ assertion. Everything else is either a pure computation or one page round trip.
 
 ### The renderer
 
-The harness asks for hardware WebGL (`--use-gl=angle --use-angle=gl`) and falls
-back to SwiftShader only if the machine has no GPU, or if `TEST_GL=software` is
-set. It prints the renderer it got on the first line of every run:
+The renderer under test is `WebGPURenderer`, so the harness asks Chrome for two
+things: `--enable-unsafe-webgpu` (in `COMMON`, so even the software set gets a
+real device instead of a silent backend swap) and the ANGLE + Vulkan/SkiaRenderer
+pair in `HARDWARE`, the only set with which headless Chrome binds a real GPU
+adapter. The harness falls back to SwiftShader only if the machine has no GPU, or
+if `TEST_GL=software` is set. It prints the WebGL renderer string it got on the
+first line of every run:
 
 ```
 chrome: ANGLE (NVIDIA Corporation, NVIDIA GeForce RTX 4080 SUPER/PCIe/SSE2, OpenGL ES 3.2)
@@ -112,6 +116,12 @@ bound (the build queue drains one chunk per frame):
 | one console keystroke burst | ~8 s | 0.2 s |
 
 The same suite measured 5 m 35 s on the software rasteriser and 47 s on the GPU.
+
+That line is a WebGL string and is **not** proof the page got WebGPU:
+`Renderer.init()` catches a backend failure and swaps in the WebGL2 backend with
+a `warn()`, leaving the run green against the wrong renderer. The `shadows`
+group's first test asserts `backend.isWebGPUBackend` for exactly that reason —
+if it ever goes red, every timing number below describes a different renderer.
 
 ### Writing tests
 

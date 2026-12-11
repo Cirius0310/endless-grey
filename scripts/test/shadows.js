@@ -233,8 +233,8 @@ export default {
       });
       // map/filter/radius still parse and still answer — and they say out loud
       // that nothing renders from them, so a command typed against the old rig
-      // gets an explanation instead of a silent no-op (src/console.js:364, :371,
-      // :378). The names are matched exactly: the whole point of the line is the
+      // gets an explanation instead of a silent no-op (src/console.js:364, :373,
+      // :376). The names are matched exactly: the whole point of the line is the
       // admission.
       const superseded =
         text.includes('shadow map 1024 — superseded: stored, no pass reads it') &&
