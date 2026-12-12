@@ -80,6 +80,7 @@ reload per group you select.
 | `interior-light` | fixture/pool planning, the `emis` channel, light A/B | <1 s |
 | `props` | GLB loader: decode, scale, seating, collider, parse cache | 3 s |
 | `shadows` | WebGPU backend assertion, light inventory, caster wiring, clamps stored not rendered, `light` console group | <1 s |
+| `raytrace` | traced mask: box/crease, sun move, toggle, residency, four arena witnesses (`src/raytrace.js`) | 6 s |
 | `ui` | HUD/grid hotkeys, footsteps, resize | 1 s |
 | `persistence` | localStorage settings, query params | 1 s |
 | `server` | static routing, traversal guard, screenshot + perf writes | 1 s |

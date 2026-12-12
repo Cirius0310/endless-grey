@@ -31,6 +31,7 @@ import interior from './test/interior.js';
 import interiorLight from './test/interior-light.js';
 import props from './test/props.js';
 import shadows from './test/shadows.js';
+import raytrace from './test/raytrace.js';
 import ui from './test/ui.js';
 import persistence from './test/persistence.js';
 import server from './test/server.js';
@@ -49,6 +50,7 @@ const GROUPS = [
   interiorLight,
   props,
   shadows,
+  raytrace,
   ui,
   persistence,
   server,

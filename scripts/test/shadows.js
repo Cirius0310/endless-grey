@@ -8,14 +8,19 @@
  * src/sunlight.js is deleted, and under WebGPURenderer there is no shadow map,
  * no atlas, no cascade and no bias — renderer.shadowMap is a three-key config
  * object the backend never reads (vendor/three.webgpu.js:23039, `enabled: false`
- * by default). Shadows do not exist yet; a ray-traced shadow+AO pass is the next
- * step. So what is asserted here is the contract that survives the migration:
- * the sun's direction and intensity, the stored clamps DEBUG.stats() still
- * answers with real numbers for, the flags and mesh wiring that pass will read,
- * and the console surface. The last test states the absence out loud, so "there
- * are no shadows" stays a recorded fact rather than a silent gap — and nothing
- * in this file claims one is visible. The first test names the renderer all of
- * that was measured against, because a resolved init() does not.
+ * by default). Step 13a landed the replacement, src/raytrace.js: one WGSL
+ * compute dispatch over a CPU BVH writing a screen-space sun-visibility + AO
+ * mask. That is NOT a shadow map and does not become one — no light holds one,
+ * nothing renders into a LightShadow, and the composite that samples the mask is
+ * step 13b. So what is asserted here is the contract that survives the
+ * migration: the sun's direction and intensity, the stored clamps DEBUG.stats()
+ * still answers with real numbers for, the flags and mesh wiring the traced pass
+ * reads, and the console surface. The last test states the rig's absence out
+ * loud — no light carries an atlas, one viewport — and it is written to stay
+ * true after 13b as well as before it, because the mask is a storage texture the
+ * pass owns rather than a light's map. Nothing in this file claims a shadow is
+ * visible. The first test names the renderer all of that was measured against,
+ * because a resolved init() does not.
  */
 export default {
   group: 'shadows',
@@ -248,7 +253,12 @@ export default {
         : { off, on, map, radius, sun, int, panels0, panels2, superseded };
     });
 
-    test('shadows are absent until the ray-traced pass lands', async () => {
+    // Named for what it proves rather than for when it was written: the rig is
+    // gone and step 13a's traced mask is not a replacement atlas. The assertions
+    // are the same ones that were true before the pass landed and stay true
+    // after it — a storage texture the compute pass owns is not a LightShadow,
+    // so no light gains a map and the sun's viewport count stays at 1.
+    test('no light holds a shadow map — the traced mask is not an atlas', async () => {
       const r = await ev(async () => {
         const THREE = await import('three');
         const sun = __dev.lighting.sun;

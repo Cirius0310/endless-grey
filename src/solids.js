@@ -71,6 +71,18 @@ export function createSolids(scene) {
     },
 
     /**
+     * The visible caster meshes, in add order. The ray-traced pass builds its
+     * static subtree from exactly this list, so what it traces is what the
+     * scene draws: an `invisible` box is a collider with no mesh, and a
+     * clearBlock()'d tag leaves its mesh behind. Its LENGTH is the change
+     * signal for that subtree — not `count`, which moves when a collider is
+     * added or dropped without the mesh list moving at all.
+     */
+    get casters() {
+      return meshes;
+    },
+
+    /**
      * Add a static box: centre (cx, cz), footprint w × d, visual height h.
      * Returns the collider record.
      *

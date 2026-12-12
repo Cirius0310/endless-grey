@@ -248,7 +248,7 @@ group starts from a fresh `?ui=0` page with default settings, so a filtered run
 sees exactly what a full run sees. `AGENTS.md` covers the conventions for
 writing them.
 
-100 tests in 14 groups: movement math (walk/run/diagonal speeds, axis
+108 tests in 15 groups: movement math (walk/run/diagonal speeds, axis
 directions, yaw-only movement, braking), camera (look signs, pitch clamp,
 sensitivity hotkeys + clamps, FOV kick), collision (head-on stop, wall slide,
 non-penetration invariant, inside-box escape, corridor gap, empty-world
@@ -283,8 +283,20 @@ WebGL2 fallback, the sun is a `DirectionalLight` at 2.2 with a `HemisphereLight`
 beside it and nothing else in the scene, `setSun(az, el)`'s unit vector read back
 by inverse trigonometry, the toggle moving `sun.castShadow` and `stats()`
 together, the caster wiring surviving inert, map size and penumbra clamped and
-*stored* rather than rendered, the `light` console group, and a last test that
-asserts shadows are **absent** until the traced pass lands), the sourced-asset
+*stored* rather than rendered, the `light` console group, and a last test that no
+light holds a shadow map — the traced mask is a storage texture the compute pass
+owns, not an atlas, so that stays true after step 13b as well as before it),
+the traced mask (a box shadows the ground while open ground stays lit and a
+crease loses AO, a lower sun moves the shadow and flips the same pixel, the
+toggle stops and resumes the dispatch, the resident set equals the traced set and
+`clearCity` frees it, arena occupancy stays inside the device ceiling, and
+witnesses that walk the arena to the layouts two blockers needed — a caster
+subtree allocated away from the arena head, a freed static span cut into by a
+later batch — and assert the picture moves with them, plus a fourth that loads
+the city, evicts four fifths of it with the render loop stopped so the repack can
+be observed, and requires the mask to come back the same to the precision the
+sampler reports — lit and ao rounded to three decimals, alphaMin exact — not a
+byte-for-byte claim about the texture), the sourced-asset
 loader (a GLB decodes, its relative texture resolves, scale lands in metres, a
 sinking model is seated, its collider stops the player at face + radius, clear
 removes mesh and collider together, the parse cache holds, a failed load is not

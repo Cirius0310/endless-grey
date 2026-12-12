@@ -11,6 +11,7 @@ import { createProps } from './props.js';
 import { createUI } from './ui.js';
 import { createMenu } from './menu.js';
 import { createDevConsole } from './console.js';
+import { createRaytrace } from './raytrace.js';
 import * as audio from './audio.js';
 import { loadSettings } from './settings.js';
 
@@ -80,6 +81,32 @@ const ui = createUI({ renderer, scene, camera, debugApi: debug.api });
 const devconsole = createDevConsole({ player, world, solids, lighting, debugApi: debug.api, uiApi: ui });
 const menu = createMenu({ player, world, solids, renderer, scene, camera, debugApi: debug.api, uiApi: ui, consoleApi: devconsole });
 player.canLock = () => !devconsole.visible; // console owns the mouse while open
+
+// Step 13a: the traced sun-visibility + AO mask. Raw WGSL compute over a CPU BVH
+// of the resident geometry — see src/raytrace.js for why it is not TSL and why
+// the BVH is the load-bearing half. Built here rather than inside world.js
+// because it reads three owners (the chunk meshes, the static solids, the sun)
+// that no one module holds.
+//
+// INTERIM INTENT, ON PURPOSE: the pass is ON by default — `lighting.shadowsOn`
+// starts true, so setEnabled below switches it on the first frame — and it costs
+// 12.8-13.7 ms per dispatch at the 640x360 mask cap, which is 77-82% of the
+// 16.7 ms a 60 fps frame has. Nothing samples the mask yet: step 13b is the
+// composite that reads it. It is left on rather than gated so that the frame
+// budget, the arena occupancy and the per-chunk build cost are measured with the
+// work actually running, instead of being re-measured in 13b against a different
+// baseline. The cost is real and it is the reason 13b has to composite cheaply.
+const raytrace = createRaytrace({ renderer, camera, lighting });
+raytrace.init();
+// Enable before the first sync: both syncs early-return while the pass is
+// disabled (src/raytrace.js), and lighting.shadowsOn is still its default
+// here — saved.shadows is applied further down — so a fresh page builds the
+// static half before frame one, exactly as it did before the guards existed.
+raytrace.setEnabled(lighting.shadowsOn);
+// The static half: the ground quad and the hand-placed boxes. Both are known
+// here; everything else arrives through syncChunks() in the loop below.
+raytrace.syncStatic(world.ground, solids.casters);
+let casterCount = solids.casters.length;
 
 // Mirror the panel actions onto the DEBUG API so scripts can drive them too.
 debug.api.screenshot = ui.screenshot;
@@ -267,6 +294,26 @@ renderer.setAnimationLoop(() => {
   world.follow(player.position);
   stream.update(player.position);
   lighting.update(player.position, solids.count);
+  // Polled every frame rather than wired into setShadows(): the console, the
+  // settings pane and the F-key all flip it without passing through here, and
+  // `light shadows off` has to stop the dispatch, not just the composite.
+  // FIRST, ahead of both syncs, because they early-return while the pass is
+  // disabled: a disabled pass must not pay for builds and uploads it will not
+  // dispatch. The order is also what makes the first dispatch of an enabled
+  // frame correct — enable -> sync -> updateFrame means the resident set is
+  // diffed into the arenas before the frame submits, never a frame late.
+  raytrace.setEnabled(lighting.shadowsOn);
+  // Before render(), so the mask a step-13b composite reads belongs to the
+  // camera of this frame. Queued ahead of the frame's draws on the same queue.
+  raytrace.syncChunks(stream.group.children);
+  // The mesh list, not solids.count: an invisible box adds a collider without a
+  // mesh and clearBlock() drops a collider without a mesh, so `count` moves for
+  // changes the subtree cannot see.
+  if (solids.casters.length !== casterCount) {
+    raytrace.syncStatic(world.ground, solids.casters);
+    casterCount = solids.casters.length;
+  }
+  raytrace.updateFrame();
   renderer.render(scene, camera);
   debug.tick(dt);
   ui.tick(dt);
@@ -284,5 +331,5 @@ renderer.setAnimationLoop(() => {
 // init() silently fell back to WebGL2, which no other observable reveals.
 window.__dev = {
   renderer, backend: renderer.backend, scene, camera, player, world, lighting, solids, supports,
-  block, stream, props, menu, console: devconsole,
+  block, stream, props, menu, console: devconsole, raytrace,
 };
