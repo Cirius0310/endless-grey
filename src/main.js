@@ -315,6 +315,18 @@ renderer.setAnimationLoop(() => {
   // Before render(), so the mask the composite reads belongs to the camera of
   // this frame. Queued ahead of the frame's draws on the same queue.
   raytrace.syncChunks(stream.group.children);
+  // The spike loader's mesh, and the reason this line exists: `block` merges all
+  // 145 footprints of assets/blocks/midtown.json into ONE mesh under its own
+  // group, so it is in no chunk group and syncChunks' diff of
+  // stream.group.children cannot see it. Without this call the spiked city is
+  // drawn, collides, and stands between no light and no one — it is in no slot
+  // and no root, so its buildings neither occlude the sun nor block sky rays:
+  // they cast no shadow anywhere, and a hand-placed box indoors keeps its sun
+  // shadow because the box IS traced. That is the user's report
+  // (shots/debug-20261212-102806.log, `block` loaded, `stream: null`).
+  // block.mesh is null when nothing is loaded, which is the same identity diff as
+  // a chunk leaving: one property read per frame, a rebuild only on a change.
+  raytrace.syncBlock(block.mesh);
   // The mesh list, not solids.count: an invisible box adds a collider without a
   // mesh and clearBlock() drops a collider without a mesh, so `count` moves for
   // changes the subtree cannot see. The enabled term holds the count back while

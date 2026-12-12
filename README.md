@@ -155,13 +155,15 @@ Not a map, because a browser cannot reach the RT cores at all:
 
 **Step 13a is the pass** (`src/raytrace.js`): one compute dispatch per frame,
 tracing against a BVH built on the CPU over the geometry that is resident right
-now. Every resident chunk and the static ground/caster subtree gets a slot in
-**one shared node/triangle arena** — WGSL cannot ask a bind group which binding
-it came from, so a buffer pair per chunk is not expressible — with free lists
-handing out evicted spans and growth by a GPU-side `copyBufferToBuffer` at double
-size, so no live offset ever moves and no CPU mirror of the subtrees exists. Each
-chunk's AABB is a top-level root, walked one root at a time. Per texel the shader
-traces **2×2 stratified samples inside the 0.533° sun disc** — a penumbra, not a
+now. Four things get a slot in **one shared node/triangle arena**: every resident
+chunk, the merged mesh the spike block loader builds (`block.mesh` — 145
+footprints, 421959 triangles, one draw call), the ground quad, and the
+hand-placed casters. WGSL cannot ask a bind group which binding it came from, so
+a buffer pair per chunk is not expressible — with free lists handing out evicted
+spans and growth by a GPU-side `copyBufferToBuffer` at double size, so no live
+offset ever moves and no CPU mirror of the subtrees exists. Each subtree's AABB is
+a top-level root, walked one root at a time. Per texel the shader traces
+**2×2 stratified samples inside the 0.533° sun disc** — a penumbra, not a
 hard edge — and **8 cosine-weighted hemisphere rays** out to `AO_RADIUS = 1 m`. A
 hit texel stores `vec4(lit/4, 1 - occ/8, 0, 1)` (the two divisors are the sample
 counts, which is what turns them into 0..1 fractions in an `rgba8` texture), sky
@@ -202,12 +204,27 @@ written in) with the mask's own `LinearFilter`, and both factors are
 to a world that never had a mask. The ground (`src/world.js`) and the city
 massing (`src/massing.js`) build their materials as `TracedLambertNodeMaterial`;
 **props and the hand-placed boxes stay unmodulated on purpose** — a prop is in
-none of the three lists the BVH is built from, so modulating it against a mask
+none of the four lists the BVH is built from, so modulating it against a mask
 that never traced it would be wrong in both directions (a car in open sun
 darkening because a facade behind it is shadowed, and the car's own shadow on the
-street never appearing). Interior emissive rides **above** the mask — it is added
-after the lighting model (`three.tsl.js:28277`) — so fixtures stay lit under a
-traced shadow.
+street never appearing).
+
+Interior emissive rides **above** the mask — it is added after the lighting model
+(`three.tsl.js:28277`) — so fixtures stay lit under a traced shadow.
+
+The block path needed its own sync, and missing it is the one way this pass fails
+*silently*: `syncChunks` diffs `stream.group.children`, and the spike loader
+merges its whole asset into one mesh under a group of its own, so for as long as
+the fix was absent the spiked city was drawn, collided and occluded nothing —
+buildings cast no shadow anywhere, and a hand-placed box indoors kept its sun
+shadow because the box **was** in the caster list. `src/main.js` now calls
+`raytrace.syncBlock(block.mesh)` right after `syncChunks`, every frame, with
+null when nothing is loaded: one property read and one uuid compare in the steady
+state, and one synchronous subtree build — 421959 triangles, not per frame, once
+per load — when the mesh changes. The block's triangles ride in `stats().tris`
+alongside the chunks' (`chunks` stays the stream count), so the arena identity
+`triUsed === (tris + staticTris) * 9` the compaction test reads still holds with
+a block resident.
 
 The toggle follows the pass's **real enabled state**, not the master flag:
 `src/main.js` writes `uTraced` every frame from `raytrace.enabled`
@@ -326,7 +343,7 @@ group starts from a fresh `?ui=0` page with default settings, so a filtered run
 sees exactly what a full run sees. `AGENTS.md` covers the conventions for
 writing them.
 
-109 tests in 15 groups: movement math (walk/run/diagonal speeds, axis
+110 tests in 15 groups: movement math (walk/run/diagonal speeds, axis
 directions, yaw-only movement, braking), camera (look signs, pitch clamp,
 sensitivity hotkeys + clamps, FOV kick), collision (head-on stop, wall slide,
 non-penetration invariant, inside-box escape, corridor gap, empty-world
@@ -379,7 +396,18 @@ byte-for-byte claim about the texture), and a ninth that reads the FRAME instead
 of the mask: the same scene drawn to a 320×240 target with the composite armed
 and then disarmed, where the shadowed point's 3×3-patch luminance has to drop by
 more than 12/255 and a sunlit control point has to come back unchanged
-(|delta| ≤ 1, expected exactly 0, since `mix(x, y, 0)` is x), the sourced-asset
+(|delta| ≤ 1, expected exactly 0, since `mix(x, y, 0)` is x), and a tenth that
+reads the whole mask with the **block** loaded — the merged 421959-triangle mesh
+has to put 0.35 of the frame's surface texels into shadow (bound: 0.20) and still
+leave 0.65 of them lit (bound: 0.35), against a cleared baseline of none shadowed,
+its triangles have to be the ones `stats().tris` counts, and `clearBlock` has to
+hand the baseline back. Six texels of that picture are then re-derived in JS from
+the mesh's own vertex data — the shader's primary ray and sun disc against a
+brute-force nearest hit, no BVH and no code shared with the tracer — and the two
+have to agree everywhere but on a texel sitting on a shadow edge, which is what
+tells a wrong view apart from a wrong tracer. The view and both bounds come from
+a replication of the shader's own arithmetic over the page's own merged geometry,
+so the test fails on a wrong picture rather than on a margin; the sourced-asset
 loader (a GLB decodes, its relative texture resolves, scale lands in metres, a
 sinking model is seated, its collider stops the player at face + radius, clear
 removes mesh and collider together, the parse cache holds, a failed load is not

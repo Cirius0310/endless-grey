@@ -1046,5 +1046,608 @@ export default {
         ? true
         : r;
     });
+
+    // --- the fourth traced source: the merged block mesh ----------------------
+    //
+    // THE GAP THIS CLOSES. src/main.js used to call syncChunks(stream.group
+    // .children) and nothing else per frame, and `block` — the spike loader —
+    // merges all 145 footprints of assets/blocks/midtown.json into ONE mesh
+    // under its own group. It is in no chunk group, so it was in no slot, in no
+    // root, and traced nothing: the spiked city was drawn and collided but
+    // occluded no sun and no sky. The user's report (shots/debug-20261212-
+    // 102806.log: `block` loaded with 421959 triangles and `stream: null`) read
+    // as "buildings cast no shadows anywhere, and a hand-placed box keeps its
+    // sun shadow indoors" — the box was traced, the building beside it was not.
+    // The stream path already had a witness for this (residency above); this is
+    // the block path's, and it is the only test in the suite that loads a block
+    // and reads a mask.
+    //
+    // WHY THE EYE MOVED, AND WHY THE FIXED CONTROL IS GONE. The first version of
+    // this test stood at (-160, -140) looking 60° / -6° and asserted that the
+    // ground point [-174.48, 0, -148.47] was lit in all three states. It read
+    // R = 0, and the reason is geometry rather than the tracer: that point is
+    // INSIDE the footprint of building 812938420 ("34th Street–Herald Square",
+    // one 96-point ring, 16 305 m², 10 m tall), so from the moment the block is
+    // traced the texel under it belongs to a mass and no sun sample can reach
+    // it. The eye was no better placed. It is 3.56 m from that same station's
+    // wall, whose outward normal (0.86, 0, 0.51) has dot(sunDir) = -0.043 at az
+    // -35 / el 55 — the wall faces 2.5° away from the sun and self-shadows at a
+    // grazing t ≈ 0.2 — and it fills ~72% of the frame vertically, which leaves
+    // a ground strip whose sun rays are cut at 22-31 m by a neighbour. Sweeping
+    // every yaw at that eye, the best lit share available anywhere in the frame
+    // is 0.0634. There was no open-sun texel to control on, so the clause was
+    // only ever true in the two states where nothing was traced.
+    //
+    // THE NEW VIEW, AND WHERE ITS NUMBERS COME FROM. Measured, not approximated:
+    // the page's own buildBuildingGeometry + mergeGeometries soup (1 265 877
+    // vertices -> 421 959 triangles, exactly info.triangles) pushed through a
+    // port of buildSubtree's BVH and of the WGSL trace / hitTri / slab /
+    // faceNormal / hash / disc sampling, at stride 1 over the whole 554x415
+    // mask, at the eye this test now uses:
+    //
+    //   eye (20, 140), yaw 60°, pitch -12°, sun az -35 / el 55, eye y 1.7.
+    //     loaded   alpha 0.9812   shaded 0.3514   lit 0.6486   fully lit 0.6478
+    //     base     alpha 0.6386   shaded 0.0000
+    //   The picture is bimodal — of 225 582 surface texels, 146 130 take all
+    //   four sun samples and 79 267 take none, and 185 sit in between — so
+    //   "lit" and "shaded" are not marginal here and the two bounds below are a
+    //   band around one measured number rather than a margin on a guess:
+    //   shaded >= 0.20 says the buildings really do cut the sun, lit >= 0.35
+    //   says they do not swallow the frame. A tracer that shadowed everything
+    //   would pass the first and fail the second, and vice versa.
+    //
+    // WHY THE EYE IS (20, 140). 12.5 m from the nearest footprint ring (minimum
+    // segment-to-point over all 145 rings of the committed asset), so
+    // solids.resolve — which main.js runs every frame at PLAYER_RADIUS 0.35 —
+    // cannot move the camera out from under the traced view, and no supports
+    // record covers the point, where supports.query answers the street (y = 0)
+    // as its floor of last resort: the eye neither falls nor rides a lobby. It
+    // is the roomiest of the candidate views whose measured shaded share is
+    // >= 0.34 and whose alpha share is >= 0.90.
+    //
+    // WHAT THIS TEST CATCHES. One clause per failure mode:
+    //   - the merged mesh never reaches the traced set  -> traced.chunks === 0
+    //     with traced.tris >= info.triangles, and `rise`, which cannot move if
+    //     the mesh casts nothing;
+    //   - the traced picture is ALL shaded, the regression this test was written
+    //     after (421 959 triangles in the arena, every hit texel R = 0)
+    //     -> loaded.litFrac >= 0.35;
+    //   - the block occludes nothing                    -> loaded.shadedFrac
+    //     >= 0.20;
+    //   - clearBlock leaks the slot                     -> dropped.tris === 0
+    //     while staticTris is still > 0, and after.shadedFrac back at baseline;
+    //   - "lit" read off the sky store                  -> the walk skips
+    //     alpha === 0 before counting, and the CPU replica below re-derives the
+    //     same texels from vertex data alone.
+    //
+    // THE CPU REPLICA, AND WHY IT LIVES IN THE TEST. Alongside the mask read, a
+    // handful of texels are re-derived from scratch in JS: the shader's own
+    // primary ray through the same invVP, the nearest hit brute-forced over the
+    // mesh's position attribute read straight off the page (matrixWorld baked,
+    // as buildSubtree bakes it), then the shader's own four sun-disc samples
+    // with the same hash, cast from hit + n*EPS. No BVH and no shared code with
+    // src/raytrace.js — that is the point. It is an independent path to the same
+    // picture, so when the two disagree at the SAME texel the fault is in the
+    // product and not in the view, which is the question this test exists to
+    // settle. The per-texel comparison goes into the evidence object in every
+    // run, pass or fail: a diagnostic that only prints when an assertion fails
+    // is one you never see pass, and the next reader cannot tell a healthy
+    // agreement from an untested one.
+    //
+    // WHY EVERY TRIANGLE RATHER THAN EVERY SEVENTH. A subset removes occluders,
+    // and a removed occluder reads as lit, so a strided replica would call a
+    // correctly shaded texel a miss and manufacture exactly the product fault
+    // it is here to rule out. Six texels x five rays x 421 959 triangles is
+    // ~13 M Möller–Trumbore tests, and the same loop measured over the asset's
+    // own soup costs 11 ms per texel — the whole diagnostic is under a tenth of
+    // a second, so there is no budget argument for approximating it.
+    //
+    // WHY THE PROBE TEXELS ARE CHOSEN FROM THE MASK. A 7x7 neighbourhood that is
+    // all surface and all one verdict sits at least three texels from a
+    // silhouette and from a shadow edge, and those are the only texels two
+    // independent float paths — the GPU's f32 BVH walk against this f64 brute
+    // force — are obliged to agree on. 22 587 of this view's texels qualify, so
+    // the choice is not scarce, and three are taken from each verdict class,
+    // spread across the frame.
+    //
+    // WHY THE RESIDENCY TEST STAYS GREEN. It loads no block, so blockSlot is
+    // null and stats().tris is the sum over the stream slots exactly as it was —
+    // `rt.tris === s.triangles` is untouched by the block riding in the same
+    // field. The compaction witness's identity is untouched for the same reason,
+    // and would hold with a block resident anyway: triUsed is the sum over every
+    // live slot, and tris + staticTris is that sum.
+    test('block: the merged massing mesh occludes the sun, and clearBlock frees it', async () => {
+      const r = await ev(async () => {
+        const RT = __dev.raytrace;
+        // Reported rather than assumed: without a GPUDevice init() returns false,
+        // `initialised` stays false and readMaskAsync throws — which would fail
+        // the test for a reason that has nothing to do with the block.
+        if (__dev.backend.isWebGPUBackend !== true) return { webgpu: false };
+        DEBUG.setShadows(true);
+        // Its own world, set up here and not inherited. harness.reset() runs
+        // between GROUPS, and the test above leaves the sun at 180 / 60 with the
+        // caster count where it put it; every one of the three reads below is a
+        // function of the eye, the sun and the traced set, so all three are
+        // pinned. clearCity first so `tris` can only be the block's.
+        DEBUG.clearCity();
+        __dev.solids.clear();
+        const ground = __dev.world.ground;
+        // Synced HERE and not left to main.js's caster-count gate, which only
+        // fires when the count MOVES: it walks in at 0 === 0 and never rebuilds.
+        RT.syncStatic(ground, __dev.solids.casters);
+        __dev.player.teleport(20, 140, 0);
+        __dev.player.setLook((60 * Math.PI) / 180, (-12 * Math.PI) / 180);
+        DEBUG.setSun(-35, 55);
+
+        // ---- the CPU replica: constants copied out of src/raytrace.js --------
+        // Duplicated on purpose. A replica that imported the tracer's own
+        // constants would agree with the tracer about everything except the
+        // thing under test.
+        const EPS = 0.01; // EPS: the shadow origin's lift off the surface
+        const T_MIN = 0.0001; // the shader's T_MIN: below the float resolution of a 2000 m coordinate
+        const SUN_FAR = 5000; // SUN_FAR
+        const SUN_SAMPLES = 4; // SUN_SAMPLES
+        const DISC = 0.00465; // SUN_DISC_RAD: the sun's angular radius, 0.00465 rad
+        const TAU = Math.PI * 2;
+        const V3 = __dev.camera.position.constructor;
+        const M4 = __dev.camera.projectionMatrix.constructor;
+
+        // hash(a, b, c) verbatim, u32 wrap and all: the jitter has to be the
+        // same jitter or the four samples are not the same four rays.
+        const hash = (a, b, c) => {
+          let h = (Math.imul(a, 374761393) + Math.imul(b, 668265263) + Math.imul(c, 1440662683)) >>> 0;
+          h = Math.imul(h ^ (h >>> 13), 1274126177) >>> 0;
+          return Math.fround((h ^ (h >>> 16)) >>> 0) * (1 / 4294967296);
+        };
+        // perp(n): a unit vector perpendicular to n, the axis chosen as the one
+        // least aligned with n so the cross product cannot vanish.
+        const perp = (n) => {
+          const useX = Math.abs(n[0]) < 0.57735; // 1/sqrt(3)
+          const ax = useX ? 1 : 0;
+          const ay = useX ? 0 : 1;
+          const x = -n[2] * ay; // cross(n, a), a.z = 0
+          const y = n[2] * ax;
+          const z = n[0] * ay - n[1] * ax;
+          const L = Math.hypot(x, y, z) || 1;
+          return [x / L, y / L, z / L];
+        };
+
+        // The eye and the sun, taken the way updateFrame takes them: eye is
+        // camera.position (the camera has no parent, so local IS world, and it
+        // is what uniformData[16..18] carries), sunDir is normalize(sunPos -
+        // sunTarget), and invVP is (projection * matrixWorldInverse)^-1. The
+        // eye is captured when the probes run rather than when the test starts,
+        // so it is the camera of the frame the mask being compared against came
+        // from — teleport() and setLook() apply the camera synchronously and
+        // nothing else moves it here (no keys, and teleport zeroes the head
+        // bob), so the two are the same numbers either way.
+        const cam = __dev.camera;
+        let EYE = null;
+        let IVP = null;
+        const captureFrame = () => {
+          cam.updateMatrixWorld();
+          EYE = [cam.position.x, cam.position.y, cam.position.z];
+          IVP = new M4()
+            .multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)
+            .invert();
+        };
+        const lig = __dev.lighting;
+        lig.sun.updateWorldMatrix(true, false);
+        lig.sun.target.updateWorldMatrix(true, false);
+        const sv = new V3()
+          .setFromMatrixPosition(lig.sun.matrixWorld)
+          .sub(new V3().setFromMatrixPosition(lig.sun.target.matrixWorld))
+          .normalize();
+        const SUN = [sv.x, sv.y, sv.z];
+        const TU = perp(SUN);
+        const TVv = (() => {
+          const x = SUN[1] * TU[2] - SUN[2] * TU[1];
+          const y = SUN[2] * TU[0] - SUN[0] * TU[2];
+          const z = SUN[0] * TU[1] - SUN[1] * TU[0];
+          const L = Math.hypot(x, y, z) || 1;
+          return [x / L, y / L, z / L];
+        })();
+        // The i-th of the sun's stratified 2x2 disc samples at this texel.
+        const sunSample = (px, py, i) => {
+          const jx = hash(px, py, i * 2);
+          const jy = hash(px, py, i * 2 + 1);
+          const r = DISC * Math.sqrt(((i % 2) + jx) * 0.5);
+          const a = TAU * ((Math.floor(i / 2) + jy) * 0.5);
+          const ca = Math.cos(a) * r;
+          const sa = Math.sin(a) * r;
+          const x = SUN[0] + TU[0] * ca + TVv[0] * sa;
+          const y = SUN[1] + TU[1] * ca + TVv[1] * sa;
+          const z = SUN[2] + TU[2] * ca + TVv[2] * sa;
+          const L = Math.hypot(x, y, z) || 1;
+          return [x / L, y / L, z / L];
+        };
+
+        // World-space soup of one mesh: 9 floats per triangle, the same numbers
+        // buildSubtree bakes into the arena (it is handed mesh.matrixWorld and
+        // reads position.array raw, index * 3 — mirrored here exactly).
+        const soup = (mesh) => {
+          mesh.updateMatrixWorld();
+          const g = mesh.geometry;
+          const a = g.getAttribute('position');
+          const gi = g.getIndex();
+          const e = mesh.matrixWorld.elements;
+          const ident =
+            e[0] === 1 && e[5] === 1 && e[10] === 1 && e[15] === 1 &&
+            e[1] === 0 && e[2] === 0 && e[3] === 0 && e[4] === 0 &&
+            e[6] === 0 && e[7] === 0 && e[8] === 0 && e[9] === 0 &&
+            e[11] === 0 && e[12] === 0 && e[13] === 0 && e[14] === 0;
+          // The merged block is 1.27 M unindexed floats under an identity
+          // matrix, where the whole job is a copy; the ground is a handful of
+          // indexed vertices under a rotation and pays the general path.
+          const copyable =
+            ident && !gi && a.itemSize === 3 && a.array.BYTES_PER_ELEMENT === 4 &&
+            a.count * 3 <= a.array.length;
+          if (copyable) {
+            return { pos: a.array.slice(0, a.count * 3), n: Math.floor(a.count / 3) };
+          }
+          const n = Math.floor((gi ? gi.count : a.count) / 3);
+          const pos = new Float32Array(n * 9);
+          const src = a.array;
+          for (let t = 0, o = 0; t < n; t++, o += 9) {
+            const k = t * 3;
+            for (let j = 0; j < 3; j++) {
+              // gi is the BufferAttribute, not its array — buildSubtree reads
+              // part.idx.array (src/raytrace.js:659). gi[k+j] is undefined, and
+              // the NaN it bakes is never rejected: every comparison against NaN
+              // in the double-sided hitTri (:288) is false, so it wins every ray.
+              const q = (gi ? gi.array[k + j] : k + j) * 3;
+              const x = src[q];
+              const y = src[q + 1];
+              const z = src[q + 2];
+              pos[o + j * 3] = ident ? x : e[0] * x + e[4] * y + e[8] * z + e[12];
+              pos[o + j * 3 + 1] = ident ? y : e[1] * x + e[5] * y + e[9] * z + e[13];
+              pos[o + j * 3 + 2] = ident ? z : e[2] * x + e[6] * y + e[10] * z + e[14];
+            }
+          }
+          return { pos, n };
+        };
+
+        let SOUPS = null;
+        let SOUP_TRIS = null;
+        const soups = () => {
+          if (SOUPS) return SOUPS;
+          const bm = __dev.block.mesh;
+          SOUPS = [];
+          SOUP_TRIS = { block: 0, ground: 0, mesh: !!bm };
+          if (bm) {
+            const s = soup(bm);
+            SOUPS.push(s);
+            SOUP_TRIS.block = s.n;
+          }
+          const g = soup(ground);
+          SOUPS.push(g);
+          SOUP_TRIS.ground = g.n;
+          return SOUPS;
+        };
+
+        // Nearest hit over every triangle of every soup — no BVH, no pruning
+        // beyond the running best, which is the BVH's answer by definition.
+        // Möller–Trumbore, double-sided, straight out of the WGSL hitTri.
+        const nearest = (ox, oy, oz, dx, dy, dz, tmax) => {
+          let best = tmax;
+          let hitS = -1;
+          let hitB = -1;
+          const S = soups();
+          for (let s = 0; s < S.length; s++) {
+            const P = S[s].pos;
+            const n = S[s].n;
+            for (let i = 0; i < n; i++) {
+              const b = i * 9;
+              const x0 = P[b];
+              const y0 = P[b + 1];
+              const z0 = P[b + 2];
+              const e1x = P[b + 3] - x0;
+              const e1y = P[b + 4] - y0;
+              const e1z = P[b + 5] - z0;
+              const e2x = P[b + 6] - x0;
+              const e2y = P[b + 7] - y0;
+              const e2z = P[b + 8] - z0;
+              const px = dy * e2z - dz * e2y;
+              const py = dz * e2x - dx * e2z;
+              const pz = dx * e2y - dy * e2x;
+              const det = e1x * px + e1y * py + e1z * pz;
+              if (det > -1e-12 && det < 1e-12) continue;
+              const inv = 1 / det;
+              const sx = ox - x0;
+              const sy = oy - y0;
+              const sz = oz - z0;
+              const u = (sx * px + sy * py + sz * pz) * inv;
+              if (u < 0 || u > 1) continue;
+              const qx = sy * e1z - sz * e1y;
+              const qy = sz * e1x - sx * e1z;
+              const qz = sx * e1y - sy * e1x;
+              const v = (dx * qx + dy * qy + dz * qz) * inv;
+              if (v < 0 || u + v > 1) continue;
+              const t = (e2x * qx + e2y * qy + e2z * qz) * inv;
+              if (t < T_MIN || t > best) continue;
+              best = t;
+              hitS = s;
+              hitB = b;
+            }
+          }
+          return hitS < 0 ? null : { t: best, s: hitS, b: hitB };
+        };
+
+        // One texel end to end. -1 for sky; otherwise how many of the sun's four
+        // samples reach the sky, so 0 is a fully shaded texel — the same number
+        // the mask's R channel carries, quartered and quantised to rgba8.
+        const cpuTexel = (px, py, W, H) => {
+          const S = soups();
+          const q = new V3(((px + 0.5) / W) * 2 - 1, 1 - ((py + 0.5) / H) * 2, 1).applyMatrix4(IVP);
+          let dx = q.x - EYE[0];
+          let dy = q.y - EYE[1];
+          let dz = q.z - EYE[2];
+          const L = Math.hypot(dx, dy, dz);
+          dx /= L;
+          dy /= L;
+          dz /= L;
+          const h = nearest(EYE[0], EYE[1], EYE[2], dx, dy, dz, 1e30);
+          if (!h) return -1;
+          const P = S[h.s].pos;
+          const b = h.b;
+          // faceNormal (src/raytrace.js:435-441): the :440 flip orients the normal against the ray; unflipped, the origin self-hits.
+          const ux = P[b + 3] - P[b];
+          const uy = P[b + 4] - P[b + 1];
+          const uz = P[b + 5] - P[b + 2];
+          const vx = P[b + 6] - P[b];
+          const vy = P[b + 7] - P[b + 1];
+          const vz = P[b + 8] - P[b + 2];
+          let fx = uy * vz - uz * vy;
+          let fy = uz * vx - ux * vz;
+          let fz = ux * vy - uy * vx;
+          const fl = Math.hypot(fx, fy, fz) || 1;
+          fx /= fl;
+          fy /= fl;
+          fz /= fl;
+          if (fx * dx + fy * dy + fz * dz > 0) {
+            fx = -fx;
+            fy = -fy;
+            fz = -fz;
+          }
+          const ox = EYE[0] + dx * h.t + fx * EPS;
+          const oy = EYE[1] + dy * h.t + fy * EPS;
+          const oz = EYE[2] + dz * h.t + fz * EPS;
+          let lit = 0;
+          for (let i = 0; i < SUN_SAMPLES; i++) {
+            const sd = sunSample(px, py, i);
+            if (!nearest(ox, oy, oz, sd[0], sd[1], sd[2], SUN_FAR)) lit++;
+          }
+          return lit;
+        };
+
+        // Settle, then read the WHOLE mask. One readMaskAsync over 554x415 rgba8
+        // is ~921 KB and a few milliseconds of JS to walk, so the fraction is
+        // measured over every texel rather than over a sample grid — and the
+        // wait is on `dispatches`, not on a sleep, for the reason sampleMask
+        // gives: the pass has to have run with the scene as it is now.
+        const sample = async (ms, replica = false) => {
+          const d0 = RT.stats().dispatches;
+          const t0 = performance.now();
+          let waited = 0;
+          while (waited < ms) {
+            if (RT.stats().dispatches >= d0 + 2) break;
+            await new Promise((res) => setTimeout(res, 40));
+            waited = performance.now() - t0;
+          }
+          const s = RT.stats();
+          const W = s.maskWidth;
+          const H = s.maskHeight;
+          const buf = await RT.readMaskAsync(0, 0, W, H);
+          let surf = 0;
+          let shaded = 0;
+          let full = 0;
+          for (let i = 0; i + 3 < buf.length; i += 4) {
+            if (buf[i + 3] === 0) continue; // sky: the shader stores (1, 1, 0, 0)
+            surf++;
+            // R is lit / SUN_SAMPLES with SUN_SAMPLES = 4, so it is quantised to
+            // {0, 64, 128, 191, 255} and `< 51` selects exactly one value: no
+            // sample of the sun's disc sees this texel.
+            if (buf[i] < 51) shaded++;
+            else if (buf[i] === 255) full++;
+          }
+          // The replica half, and only in the state it is about: the block has
+          // to still be resident for its soup to exist, and the mask has to be
+          // the one being compared against.
+          let cpu = null;
+          if (replica) {
+            captureFrame();
+            soups();
+            // A texel is a probe when its 7x7 neighbourhood is all surface and
+            // all one verdict, i.e. three texels clear of any silhouette or
+            // shadow edge — the only texels two independent float paths owe the
+            // same answer.
+            const at = (x, y) => {
+              const i = (y * W + x) * 4;
+              return buf[i + 3] === 0 ? -1 : buf[i] < 51 ? 0 : 1;
+            };
+            const flat = (x, y, v) => {
+              for (let dy = -3; dy <= 3; dy++) {
+                for (let dx = -3; dx <= 3; dx++) if (at(x + dx, y + dy) !== v) return false;
+              }
+              return true;
+            };
+            const pickLit = [];
+            const pickDark = [];
+            for (let y = 4; y < H - 4; y += 3) {
+              for (let x = 4; x < W - 4; x += 3) {
+                const v = at(x, y);
+                if (v < 0 || !flat(x, y, v)) continue;
+                (v ? pickLit : pickDark).push(y * W + x);
+              }
+            }
+            // Three from each class, spread along the scan instead of taken off
+            // the top-left corner, which is one flat region of one verdict.
+            const take = (list, k) => {
+              const out = [];
+              for (let i = 0; i < k && list.length; i++) {
+                out.push(list[Math.min(list.length - 1, Math.floor(((i + 0.5) * list.length) / k))]);
+              }
+              return out;
+            };
+            const spots = [...take(pickLit, 3), ...take(pickDark, 3)];
+            const probes = spots.map((ix) => {
+              const x = ix % W;
+              const y = (ix - x) / W;
+              const g = buf[(y * W + x) * 4];
+              const c = cpuTexel(x, y, W, H);
+              // The verdicts, not the sample counts: one of four sun samples
+              // flipping at an edge is float noise, a texel changing side is
+              // not. A CPU miss on a texel the mask says is a surface counts
+              // against too — that is a different picture, not a quieter one.
+              return { px: x, py: y, gpuR: g, cpuLit: c, ok: c >= 0 && (c === 0) === (g < 51) };
+            });
+            cpu = {
+              mesh: SOUP_TRIS.mesh,
+              blockTris: SOUP_TRIS.block,
+              groundTris: SOUP_TRIS.ground,
+              total: probes.length,
+              agree: probes.filter((p) => p.ok).length,
+              litProbes: probes.filter((p) => p.cpuLit > 0).length,
+              probes,
+            };
+          }
+          return {
+            mask: [W, H],
+            bytes: buf.length,
+            surf,
+            shaded,
+            full,
+            shadedFrac: surf ? +(shaded / surf).toFixed(4) : 0,
+            // litFrac is the complement of shadedFrac by construction; the pair
+            // is the assertion, a band around one measured number.
+            litFrac: surf ? +((surf - shaded) / surf).toFixed(4) : 0,
+            fullFrac: surf ? +(full / surf).toFixed(4) : 0,
+            alphaFrac: +(surf / (W * H)).toFixed(4),
+            cpu,
+            dispatched: RT.stats().dispatches - d0,
+            waitedMs: Math.round(waited),
+            stats: {
+              chunks: s.chunks,
+              tris: s.tris,
+              staticTris: s.staticTris,
+              builds: s.builds,
+              maxBuildMs: s.maxBuildMs,
+              budgetExceeded: s.budgetExceeded,
+              triUsed: s.triUsed,
+              triCeil: s.triCeil,
+            },
+          };
+        };
+        // Condition-bounded, the residency test's shape: poll stats() for the
+        // state, do not sleep for a duration.
+        const waitFor = async (fn, ms) => {
+          const t = performance.now();
+          while (performance.now() - t < ms) {
+            const v = fn();
+            if (v) return v;
+            await new Promise((res) => setTimeout(res, 60));
+          }
+          return null;
+        };
+
+        const base = await sample(8000);
+        const info = await DEBUG.loadBlock();
+        if (!info) return { webgpu: true, info: false, base };
+        // The block's own triangles in `tris`, with no chunk in the way: this is
+        // the stats half of the claim, and it is what says the mesh reached the
+        // BVH rather than the picture changing for some other reason.
+        const traced = await waitFor(
+          () => {
+            const s = RT.stats();
+            return s.chunks === 0 && s.tris >= info.triangles ? s : null;
+          },
+          30000
+        );
+        if (!traced) {
+          return { webgpu: true, fail: 'the block never entered the traced set', info, stats: RT.stats() };
+        }
+        const loaded = await sample(8000, true);
+        DEBUG.clearBlock();
+        const dropped = await waitFor(() => {
+          const s = RT.stats();
+          return s.chunks === 0 && s.tris === 0 ? s : null;
+        }, 10000);
+        const after = await sample(8000);
+        // AGENTS.md: a test that builds a world tears it down. The block is gone;
+        // what is left is the static half this test synced, so re-sync it empty
+        // rather than handing the next group a caster list that no longer exists.
+        __dev.solids.clear();
+        RT.syncStatic(ground, __dev.solids.casters);
+        return {
+          webgpu: true,
+          info: {
+            buildings: info.buildings,
+            triangles: info.triangles,
+            drawCalls: info.drawCalls,
+            tallest: info.tallest,
+          },
+          traced: { chunks: traced.chunks, tris: traced.tris, builds: traced.builds },
+          dropped: dropped && { chunks: dropped.chunks, tris: dropped.tris, staticTris: dropped.staticTris },
+          base,
+          loaded,
+          after,
+        };
+      });
+      if (!r.webgpu) return r;
+      if (r.info === false || r.fail) return r;
+      // rise: the differential the test exists for. Measured 0.3514 at this view
+      // (loaded 0.3514, after 0.0000 — with only the ground traced nothing
+      // casts, so `after` is the baseline by construction).
+      const rise = r.loaded.shadedFrac - r.after.shadedFrac;
+      const cpu = r.loaded.cpu;
+      return r.base.dispatched >= 2 &&
+        r.loaded.dispatched >= 2 &&
+        r.after.dispatched >= 2 &&
+        // OCCLUSION. 0.20 against a measured 0.3514: were the merged mesh to
+        // stop reaching the traced set this falls to the cleared baseline of 0.
+        r.loaded.shadedFrac >= 0.2 &&
+        // ... AND THE ALL-SHADED GUARD. 0.35 against a measured 0.6486. The two
+        // together are a band, 0.20 <= shaded <= 0.65, around one measured
+        // number: a tracer that shadowed every hit texel — the failure this test
+        // was written after, with all 421 959 triangles sitting in the arena —
+        // satisfies the clause above and fails this one, and a tracer that lit
+        // everything fails the one above.
+        r.loaded.litFrac >= 0.35 &&
+        rise >= 0.15 &&
+        // fell back: the slot was freed, not merely left standing behind the
+        // baseline. 0.02 is the tolerance for a texel or two of quantisation.
+        r.after.shadedFrac <= r.base.shadedFrac + 0.02 &&
+        // second channel of the same claim: tracing the buildings turns sky
+        // texels into surface texels. 0.85 against a measured 0.9812.
+        r.loaded.alphaFrac >= 0.85 &&
+        r.loaded.alphaFrac > r.base.alphaFrac &&
+        // THE REPLICA. It has to have read the geometry that was uploaded —
+        // blockTris is info.triangles exactly, which is what stops the
+        // comparison from being two different pictures — and the two paths have
+        // to agree on interior texels. At most two disagreements out of six is
+        // the slack for a sun sample grazing an edge, f32 over there and f64
+        // here; a product fault that shaded lit texels would miss on most of
+        // them, not on two.
+        cpu &&
+        cpu.mesh === true &&
+        cpu.blockTris === r.info.triangles &&
+        cpu.total >= 4 &&
+        cpu.litProbes >= 1 &&
+        cpu.agree >= cpu.total - 2 &&
+        // the stats half: the merged mesh's own triangle count is in `tris`,
+        // attributed to the block and not to a chunk
+        r.info.triangles > 100000 &&
+        r.info.drawCalls === 1 &&
+        r.traced.chunks === 0 &&
+        r.traced.tris >= r.info.triangles &&
+        r.dropped &&
+        r.dropped.tris === 0 &&
+        r.dropped.staticTris > 0 &&
+        // the block is 421959 triangles and must not have come near a ceiling
+        r.after.stats.budgetExceeded === false &&
+        r.after.stats.triUsed <= r.after.stats.triCeil
+        ? true
+        : r;
+    });
   },
 };

@@ -49,6 +49,20 @@ export function createBlock({ scene, solids, supports }) {
     },
 
     /**
+     * The merged mesh, or null when no block is loaded.
+     *
+     * src/raytrace.js needs a handle on the scene object, not just on the info
+     * record: the traced set is diffed by object identity (uuid) to decide
+     * whether a subtree has to be rebuilt, and only the mesh itself carries a
+     * uuid. This is the same object `group` holds, so the identity is stable
+     * for as long as the block is loaded and goes null the moment clear()
+     * disposes it — a stale handle can never be re-uploaded.
+     */
+    get mesh() {
+      return meshes[0] || null;
+    },
+
+    /**
      * Load a block asset. Returns the info record, or null on failure.
      * @param {string} url  path to a JSON asset produced by fetch-block.js
      */

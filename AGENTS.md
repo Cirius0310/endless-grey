@@ -80,7 +80,7 @@ reload per group you select.
 | `interior-light` | fixture/pool planning, the `emis` channel, light A/B | <1 s |
 | `props` | GLB loader: decode, scale, seating, collider, parse cache | 3 s |
 | `shadows` | WebGPU backend assertion, light inventory, caster wiring, clamps stored not rendered, `light` console group | <1 s |
-| `raytrace` | traced mask: box/crease, sun move, toggle, residency, four arena witnesses, the composite differential read off the rendered frame (`src/raytrace.js`, `src/tracedmask.js`) | 7 s |
+| `raytrace` | traced mask over the traced set — stream chunks + the merged block mesh + the static ground/caster subtree, props untraced: box/crease, sun move, toggle, residency, four arena witnesses, the composite differential read off the rendered frame, the block occluding the sun and `clearBlock` freeing it (`src/raytrace.js`, `src/tracedmask.js`) | 7 s |
 | `ui` | HUD/grid hotkeys, footsteps, resize | 1 s |
 | `persistence` | localStorage settings, query params | 1 s |
 | `server` | static routing, traversal guard, screenshot + perf writes | 1 s |

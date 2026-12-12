@@ -14,19 +14,24 @@ import * as THREE from 'three';
  * readback the tests measure.
  *
  * WHAT IS TRACED, AND WHAT IS NOT
- * Three sources feed the acceleration structure: the ground quad (src/world.js,
+ * Four sources feed the acceleration structure: the ground quad (src/world.js,
  * rewritten in place as the player walks), the hand-placed solid casters
- * (src/solids.js `casters`), and the chunk meshes the streaming layer has
- * resident (`stream.group.children`). Props are NOT traced, before 13b or in
- * it: a GLB instance is in none of those three lists — it belongs to
- * src/props.js and is never added to `solids` or to the stream group — so a
- * prop neither blocks the sun nor occludes ambient light, and src/tracedmask.js
- * leaves the prop material unmodulated to match: a prop is lit as if nothing
- * existed, in shadow or out. Modulating it against a mask that never traced it
- * would be worse in both directions — a car in open sun with a shadowed
- * facade behind it would darken, and the car's own shadow on the street would
- * never appear — so the gap stays visible and closing it means putting props
- * in one of the three lists above, not sampling harder.
+ * (src/solids.js `casters`), the chunk meshes the streaming layer has resident
+ * (`stream.group.children`), and the merged massing mesh the spike block loader
+ * puts in the scene (`block.mesh`, one mesh over all 145 footprints of
+ * assets/blocks/midtown.json). The fourth is the one that was missing: the
+ * block path merges to a single mesh that is in no chunk group, so diffing the
+ * stream group's children alone left every spiked building out of the traced
+ * set — the buildings cast nothing and the street stayed sunlit under them.
+ * Props are NOT traced, before 13b or in it: a GLB instance is in none of those
+ * four lists — it belongs to src/props.js and is never added to `solids`, to the
+ * stream group or to the block — so a prop neither blocks the sun nor occludes
+ * ambient light, and src/tracedmask.js leaves the prop material unmodulated to
+ * match: a prop is lit as if nothing existed, in shadow or out. Modulating it
+ * against a mask that never traced it would be worse in both directions — a car
+ * in open sun with a shadowed facade behind it would darken, and the car's own
+ * shadow on the street would never appear — so the gap stays visible and closing
+ * it means putting props in one of the four lists above, not sampling harder.
  *
  * WHY RAW WGSL AND NOT TSL
  * `computeAsync` is not usable on this renderer: it threw `RangeError` out of
@@ -507,9 +512,17 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
 // --- the build ---------------------------------------------------------------
 //
-// Every build reuses these; they grow to the largest chunk seen and stay. A
-// 33k-triangle chunk costs ~5 MiB of scratch and the city's chunks are all the
-// same order, so the peak is one chunk's worth, not the city's.
+// Every build reuses these; they grow to the largest build seen and stay. The
+// cost is 112 bytes a triangle — scIdx 4, scCent 12, scAabb 24, scTri 36,
+// outTri 36 — plus the node buffer at 40 bytes a node, and growScratch doubles
+// the capacity instead of sizing it exactly, so every figure here is a floor.
+// These arrays exist for the streamed city: README's full Midtown set is 51
+// chunks and 2 030 928 triangles, so an AVERAGE chunk — 39 822 triangles, and
+// the repo documents no per-chunk maximum — costs 4.25 MiB of arrays plus
+// 0.62 MiB of nodes, 4.88 MiB against the block build's 50.1 MiB, or 10.3x.
+// The block path is what sets it: buildSubtree runs ONCE over the whole merged
+// mesh, so midtown.json's 421 959 triangles are 45.1 MiB of arrays and 5.0 MiB
+// of nodes held for the page life, not one chunk's worth.
 let scIdx = new Uint32Array(0); // triangle ids, in permutation order
 let scCent = new Float32Array(0); // centroid, 3 per triangle (id order)
 let scAabb = new Float32Array(0); // 6 per triangle (id order)
@@ -828,6 +841,8 @@ export function createRaytrace({ renderer, camera, lighting }) {
   let groundSlot = null; // the ground's own 2-triangle subtree
   let groundAt = { x: NaN, z: NaN }; // where it was last written
   let boxSlot = null; // the hand-placed boxes
+  let blockSlot = null; // the merged block mesh, when a block is loaded
+  let blockAt = null; // the uuid blockSlot was built from (null = nothing live)
   let lastGround = null;
   let rootScratch = new Uint32Array(0);
   let rootCount = 0;
@@ -973,12 +988,18 @@ export function createRaytrace({ renderer, camera, lighting }) {
 
   /** Triangles and nodes a live slot holds, over every resident subtree. */
   function liveTris() {
-    let n = (groundSlot ? groundSlot.tris : 0) + (boxSlot ? boxSlot.tris : 0);
+    let n =
+      (groundSlot ? groundSlot.tris : 0) +
+      (boxSlot ? boxSlot.tris : 0) +
+      (blockSlot ? blockSlot.tris : 0);
     for (const s of slots.values()) n += s.tris;
     return n;
   }
   function liveNodes() {
-    let n = (groundSlot ? groundSlot.nodes : 0) + (boxSlot ? boxSlot.nodes : 0);
+    let n =
+      (groundSlot ? groundSlot.nodes : 0) +
+      (boxSlot ? boxSlot.nodes : 0) +
+      (blockSlot ? blockSlot.nodes : 0);
     for (const s of slots.values()) n += s.nodes;
     return n;
   }
@@ -1132,10 +1153,15 @@ export function createRaytrace({ renderer, camera, lighting }) {
    */
   async function compact() {
     const t0 = performance.now();
-    // Deterministic order: chunks in residency order, then the two statics, so
-    // the same live set always packs to the same offsets.
+    // Deterministic order: chunks in residency order, then the block, then the
+    // two statics, so the same live set always packs to the same offsets. The
+    // block is in this list because it is a live slot like any other: leaving it
+    // out would make a compaction rebuild both arenas from everything except it,
+    // and the mask would keep tracing a subtree whose payload had just been
+    // overwritten by the next slot's soup.
     const live = [];
     for (const s of slots.values()) live.push(s);
+    if (blockSlot) live.push(blockSlot);
     if (groundSlot) live.push(groundSlot);
     if (boxSlot) live.push(boxSlot);
     if (!live.length) {
@@ -1374,9 +1400,14 @@ export function createRaytrace({ renderer, camera, lighting }) {
     return { node, nodes: built.nodeCount, tri, tris: built.triCount };
   }
 
-  /** The root list, rewritten whenever the resident set changes. */
+  /**
+   * The root list, rewritten whenever the resident set changes. One entry per
+   * live subtree: the stream chunks, the merged block mesh, the ground and the
+   * hand-placed boxes — every slot that exists has to be in here or the tracer
+   * never sees it, which is the same failure as not having uploaded it.
+   */
   function rebuildRoots() {
-    const need = slots.size + (groundSlot ? 1 : 0) + (boxSlot ? 1 : 0);
+    const need = slots.size + (blockSlot ? 1 : 0) + (groundSlot ? 1 : 0) + (boxSlot ? 1 : 0);
     if (need > rootCap) {
       const nextCap = Math.max(need * 2, rootCap * 2);
       if (nextCap > rootCeil) {
@@ -1398,6 +1429,7 @@ export function createRaytrace({ renderer, camera, lighting }) {
     }
     let i = 0;
     for (const s of slots.values()) rootScratch[i++] = s.node;
+    if (blockSlot) rootScratch[i++] = blockSlot.node;
     if (groundSlot) rootScratch[i++] = groundSlot.node;
     if (boxSlot) rootScratch[i++] = boxSlot.node;
     rootCount = i;
@@ -1600,6 +1632,100 @@ export function createRaytrace({ renderer, camera, lighting }) {
       changed = true;
     }
     if (changed) rebuildRoots();
+  }
+
+  /**
+   * The merged block mesh: the spike loader's one-mesh city, diffed the way
+   * syncChunks diffs a stream, over a single identity.
+   *
+   * WHY IT IS A SEPARATE CALL. The two loaders end in different places in the
+   * scene graph. A streamed chunk is a child of `stream.group`, so iterating
+   * that array IS the diff; the block merges all 145 footprints of
+   * assets/blocks/midtown.json into one mesh under its own group and is in no
+   * chunk group at all. Without this call those buildings are in no slot, in no
+   * root and trace nothing — which is what the user's report read as: the spiked
+   * city cast no shadow anywhere, and a hand-placed box kept its sun shadow
+   * indoors, because the box was traced and the building beside it was not.
+   *
+   * COST. Per frame: one property read (`block.mesh`) and one uuid compare, and
+   * nothing else until the mesh changes — the same shape as syncChunks' per-chunk
+   * Map lookup, over one mesh instead of 51. The build is NOT per frame: it is
+   * one synchronous subtree over the whole merged geometry, 421959 triangles for
+   * midtown.json, once per load, and it rides the counters every other subtree
+   * build rides with unchanged semantics — buildMs is the build that just
+   * finished, maxBuildMs the worst single build in the pass (for the block path
+   * that is this build, not a mean over chunks), totalBuildMs the sum, builds
+   * the count of builds.
+   *
+   * FAILURE. uploadSlot returning null means the arenas could not take it. The
+   * old slot is freed first, so the block traces nothing rather than tracing the
+   * building that used to be there — the fail-closed order syncStatic uses.
+   * Nothing records the failure, though: blockAt takes a uuid only inside
+   * `if (slot)`; the one other site is the `!mesh` teardown a re-load never
+   * reaches. It keeps what it held — null on a first load, the previous block's
+   * uuid on a re-load, block.load() swapping the mesh in one synchronous tick
+   * so this never sees the null in between. The next frame retries regardless:
+   * main.js calls this every frame, and the incoming uuid differs from what
+   * it held, so the identity check below does not fire. The retry is bounded: a
+   * failed allocNodes/allocTris either halts the pass (enabled = false, and the
+   * guard below stops every caller) or asks for a compaction, and after a
+   * compaction the arenas hold exactly the live set, so any request that fits
+   * the ceiling succeeds. At most one extra build per compaction.
+   */
+  function syncBlock(mesh) {
+    if (!initialised) return;
+    // Same guard as the other two syncs, for the same two reasons: shadows are
+    // off (main.js polls setEnabled(lighting.shadowsOn) every frame), or the
+    // budget is spent and haltBudget has cleared enabled for good.
+    if (!enabled) return;
+    // Same deferral as syncChunks — a build writes into the arenas a compaction
+    // is replacing — and free to skip here for the reason syncChunks' skip is
+    // free: main.js calls this every frame, so the next call sees the same mesh.
+    // pendingStatic exists for syncStatic because main.js only re-calls it when
+    // the caster count moves; nothing of that kind can happen to the block.
+    pumpCompact();
+    if (compacting) return;
+    const uuid = mesh ? mesh.uuid : null;
+    // The whole steady state. blockAt is only ever assigned next to a live slot,
+    // so an identity match means the slot is there and there is nothing to do.
+    if (uuid === blockAt) return;
+    if (!mesh) {
+      freeSlot(blockSlot);
+      blockSlot = null;
+      blockAt = null;
+      rebuildRoots();
+      return;
+    }
+    if (!mesh.geometry || !mesh.geometry.getAttribute('position')) return;
+    // A mesh built this frame has not been through scene.updateMatrixWorld yet.
+    // buildChunkMesh leaves the block at the identity with matrixAutoUpdate off,
+    // but reading matrixWorld rather than assuming it is what keeps a transformed
+    // block correct, and it is what syncChunks does for the same reason.
+    mesh.updateMatrixWorld();
+    // Free the old slot BEFORE the new subtree is built and uploaded, for two
+    // reasons: allocNodes/allocTris first-fit, so a re-load hands back the span
+    // the previous block held instead of bumping the arena past it; and a build
+    // or an upload that fails then leaves the block tracing NOTHING rather than
+    // the building that used to be there — the fail-closed order syncStatic
+    // uses. Every exit below goes through the one rebuildRoots().
+    freeSlot(blockSlot);
+    blockSlot = null;
+    const t0 = performance.now();
+    const built = buildSubtree([{ geometry: mesh.geometry, matrix: mesh.matrixWorld }]);
+    const ms = performance.now() - t0;
+    const slot = built ? uploadSlot(built) : null;
+    blockSlot = slot;
+    if (slot) {
+      blockAt = uuid;
+      buildMs = ms;
+      if (ms > maxBuildMs) maxBuildMs = ms;
+      totalBuildMs += ms;
+      builds++;
+    }
+    // Failure or not: the old slot is gone, so the root list has to drop it or
+    // the tracer keeps walking a node the free list has already handed to
+    // somebody else.
+    rebuildRoots();
   }
 
   /**
@@ -1812,6 +1938,16 @@ export function createRaytrace({ renderer, camera, lighting }) {
   function stats() {
     let tris = 0;
     for (const s of slots.values()) tris += s.tris;
+    // The block rides in `tris`, and `chunks` stays the STREAM count. `tris` was
+    // the per-frame-diffed half of the traced set (the stream chunks) and
+    // `staticTris` the static half; the block is neither a chunk nor static, and
+    // putting it in a third field would break the identity the compaction test
+    // reads — triUsed is the sum over every live slot, so `tris + staticTris` has
+    // to stay the whole live set for `triUsed === (tris + staticTris) * 9` to be
+    // true. Additive is also what keeps the residency test green: it loads no
+    // block, so blockSlot is null and `tris` is exactly the stream's own
+    // triangle count there, as it always was.
+    if (blockSlot) tris += blockSlot.tris;
     return {
       enabled,
       dispatches,
@@ -1870,6 +2006,9 @@ export function createRaytrace({ renderer, camera, lighting }) {
   return {
     init,
     syncChunks,
+    // `block.mesh`, or null when no block is loaded — one mesh, identity-diffed,
+    // called every frame from src/main.js right after syncChunks.
+    syncBlock,
     syncStatic,
     setEnabled,
     updateFrame,
