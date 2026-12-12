@@ -14,10 +14,12 @@ that are **lit** by their own ceiling fixtures, with falloff and a density that
 survives a real footprint (steps 7–9), **gravity, jumping and falling** (step 10),
 sourced models in the scene (step 11), and a **WebGPU renderer** the sun can be
 traced through (step 12). You can now walk into a building, climb it, and fall off
-the edge of it. **Shadows are the next step (13)**, and they come back ray-traced
-rather than as a map. The sections below are kept in build order, so each step's
-measurements stay readable against the step that produced them — and a step whose
-rig has since been replaced says so where it stands.
+the edge of it. **Shadows have come back, ray-traced rather than as a map**: a
+compute dispatch traces a screen-space mask (step 13a) that the ground and city
+materials sample to shade the world (step 13b); props stay untraced. The sections
+below are kept in build order, so each step's measurements stay readable against
+the step that produced them — and a step whose rig has since been replaced says
+so where it stands.
 
 ## Run
 
@@ -120,11 +122,12 @@ migration:
   node backend actually compiles.
 
 So `src/sunlight.js` is deleted rather than parked: keeping the classes would
-have kept a sun that lights nothing. **What renders today is a lit, unshadowed
-scene** — no atlas, no cascade, no bias, no penumbra. Both lights reach the
-shader; nothing darkens anything else.
+have kept a sun that lights nothing. **What the migration left behind was a lit,
+unshadowed scene** — no atlas, no cascade, no bias, no penumbra, both lights
+reaching the shader with nothing darkening anything else. Step 13 put the
+darkening back, by a route that has none of those four.
 
-### Shadows come back as a traced mask (step 13)
+### Shadows come back as a traced mask (steps 13a and 13b)
 
 Not a map, because a browser cannot reach the RT cores at all:
 
@@ -141,19 +144,90 @@ Not a map, because a browser cannot reach the RT cores at all:
 - The pass writes one screen-space mask, **R = sun visibility, G = AO**, and runs
   as raw WGSL on `renderer.backend.device`. TSL's `computeAsync` was ruled out
   for it: it threw `RangeError` on `createBuffer` with `mappedAtCreation`.
-- The wiring it will read is already in the tree and currently inert —
+- The wiring the composite reads was already in the tree and inert until 13b —
   `castShadow` / `receiveShadow` / `shadowSide` on the sun, the ground, the
   massing and the hand-placed boxes (`src/lighting.js`, `src/world.js`,
   `src/massing.js`, `src/solids.js`), plus the on/off flag the settings pane
-  persists. The `shadows` group states the absence out loud (no light holds a
-  rendered map, `getViewportCount()` is still 1) so "there are no shadows" stays
-  a recorded fact rather than a silent gap.
+  persists. The `shadows` group still states the absence of the *other* kind out
+  loud (no light holds a rendered map, `getViewportCount()` is still 1), and that
+  stays true of the traced pass: a mask is a storage texture the compute pass
+  owns, not an atlas.
+
+**Step 13a is the pass** (`src/raytrace.js`): one compute dispatch per frame,
+tracing against a BVH built on the CPU over the geometry that is resident right
+now. Every resident chunk and the static ground/caster subtree gets a slot in
+**one shared node/triangle arena** — WGSL cannot ask a bind group which binding
+it came from, so a buffer pair per chunk is not expressible — with free lists
+handing out evicted spans and growth by a GPU-side `copyBufferToBuffer` at double
+size, so no live offset ever moves and no CPU mirror of the subtrees exists. Each
+chunk's AABB is a top-level root, walked one root at a time. Per texel the shader
+traces **2×2 stratified samples inside the 0.533° sun disc** — a penumbra, not a
+hard edge — and **8 cosine-weighted hemisphere rays** out to `AO_RADIUS = 1 m`. A
+hit texel stores `vec4(lit/4, 1 - occ/8, 0, 1)` (the two divisors are the sample
+counts, which is what turns them into 0..1 fractions in an `rgba8` texture), sky
+stores `vec4(1, 1, 0, 0)`, and **alpha 0 is the "is there a surface here" flag**
+that separates "traced a ground texel that happens to be lit" from "traced
+nothing".
+
+The mask is **capped, and at either end effectively half resolution** — both
+numbers measured with the full Midtown set resident (51 chunks, 2,030,928
+triangles) and the render loop stopped so the queue holds nothing but the pass:
+1280×720 traced at full res costs **30.7–32.4 ms** per dispatch against the
+16.7 ms a 60 fps frame has, so `MASK_CAP` is an area (640×360 = 230400 texels)
+scaled by the viewport's aspect. That lands on **554×415 at the suite's 800×600**
+(1.44 screen px per texel) and **640×360 at the 1280×720 cap** (2.0 px); at
+554×415 the dispatch measures **9.425 ms**, inside the budget with the frame's own
+0.5 ms of draws on top. The mask keeps its own `LinearFilter`, so bilinear
+softens a silhouette by ~1.4–2 screen px at those ratios — wider than the
+penumbra the texel carries (the 0.533° disc is already smaller than one texel at
+that scale), and the reason the composite test averages a 3×3 patch instead of
+trusting a single texel.
+
+`stats().queueMs` — renamed from `ms`, because it never measured the dispatch —
+read **119.2 ms** in that same session while the dispatch alone measured
+9.425 ms. It brackets everything the queue holds (the tail of the previous frame's
+render plus any backlog behind it) and is sampled on every 30th dispatch, so read
+it as "the queue is behind", never as the price of one mask.
+
+**Step 13b is the composite** (`src/tracedmask.js`): `TracedLambertNodeMaterial`
+subclasses `MeshLambertNodeMaterial` and swaps its lighting model for a
+`PhongLightingModel(false)` whose sun term multiplies by `mask.r` and whose
+hemisphere fill multiplies by `mask.g`. A lighting model and not a `colorNode`,
+because the two channels are two different lights and only `lightingModel.direct`
+and `.indirect` tell them apart — a `colorNode` scales albedo, which would scale
+both terms by one number and scale the interior fixtures with them. The sample is
+at `screenUV` (`three.tsl.js`, y = 0 at the top, the orientation the mask is
+written in) with the mask's own `LinearFilter`, and both factors are
+`mix(1, channel, uTraced)`, so a frame with the composite off is **bit-identical**
+to a world that never had a mask. The ground (`src/world.js`) and the city
+massing (`src/massing.js`) build their materials as `TracedLambertNodeMaterial`;
+**props and the hand-placed boxes stay unmodulated on purpose** — a prop is in
+none of the three lists the BVH is built from, so modulating it against a mask
+that never traced it would be wrong in both directions (a car in open sun
+darkening because a facade behind it is shadowed, and the car's own shadow on the
+street never appearing). Interior emissive rides **above** the mask — it is added
+after the lighting model (`three.tsl.js:28277`) — so fixtures stay lit under a
+traced shadow.
+
+The toggle follows the pass's **real enabled state**, not the master flag:
+`src/main.js` writes `uTraced` every frame from `raytrace.enabled`
+(`lighting.shadowsOn && initialised && !budgetExceeded`), because a halted pass
+keeps its last mask and a frozen screen-space mask applied to a moving camera is
+worse than no mask at all.
+
+Visually: at the street canyon (-200, -200) looking -Z, the mask-on frame shows a
+diagonal traced shadow edge across the distant facade that the mask-off frame
+lacks. The `raytrace` group's ninth test is the same claim in numbers — a 320×240
+target (screenUV normalises by the *current* render target's size, so the 800×600
+page's mask stays aligned with a smaller one), composite armed then disarmed, the
+shadowed point's 3×3-patch luminance dropping by more than 12/255 while a sunlit
+control point stays put (|delta| ≤ 1, expected exactly 0).
 
 Tune it live with the **`light`** console command or the settings pane:
 
 ```
 light shadows on|off        master toggle — stored, and sun.castShadow follows it
-light sun <az> <el>         sun direction (degrees); what the trace will aim at
+light sun <az> <el>         sun direction (degrees); what the trace aims at
 light int <sun> <hemi>      light intensities (2.2 / 1.0 by default)
 light panels 0..4           interior ceiling fixtures (0 = off)
 light map 256..4096         superseded: clamped and stored, nothing sizes
@@ -222,8 +296,12 @@ A small center crosshair is always on (hidden together with the panel via
   clamped to 2, delta-time clamped so tab switches never teleport you.
 - There is no shadow caster pass today, so nothing is added while walking: the
   cost is the scene's own meshes and however many props are placed. What the
-  traced pass will add is one compute dispatch plus one fullscreen composite, and
-  the number that decides its budget is measured in *Lighting & shadows*.
+  traced pass adds is one compute dispatch per frame — **9.425 ms** at 554×415
+  against 2,030,928 resident triangles, inside the 16.7 ms budget — and no
+  fullscreen pass: the mask is folded into the existing lighting model of the
+  two shaded materials, so draw-call and pass counts do not grow. The mask is
+  half-res and capped (554×415 at 800×600, 640×360 at the 1280×720 cap) because
+  full-res tracing measured 30.7–32.4 ms (*Lighting & shadows*).
 - The sky is a 1×256 equirect gradient whose v=0.5 row is exactly the fog
   colour, so ground and sky meet seamlessly at any yaw.
 - The ground shader adds world-locked value-noise mottling (±6%, two octaves,
@@ -248,7 +326,7 @@ group starts from a fresh `?ui=0` page with default settings, so a filtered run
 sees exactly what a full run sees. `AGENTS.md` covers the conventions for
 writing them.
 
-108 tests in 15 groups: movement math (walk/run/diagonal speeds, axis
+109 tests in 15 groups: movement math (walk/run/diagonal speeds, axis
 directions, yaw-only movement, braking), camera (look signs, pitch clamp,
 sensitivity hotkeys + clamps, FOV kick), collision (head-on stop, wall slide,
 non-penetration invariant, inside-box escape, corridor gap, empty-world
@@ -285,7 +363,8 @@ by inverse trigonometry, the toggle moving `sun.castShadow` and `stats()`
 together, the caster wiring surviving inert, map size and penumbra clamped and
 *stored* rather than rendered, the `light` console group, and a last test that no
 light holds a shadow map — the traced mask is a storage texture the compute pass
-owns, not an atlas, so that stays true after step 13b as well as before it),
+owns, not an atlas, and step 13b's composite adds no map of its own, so that stays
+true with the mask on screen as well as before it),
 the traced mask (a box shadows the ground while open ground stays lit and a
 crease loses AO, a lower sun moves the shadow and flips the same pixel, the
 toggle stops and resumes the dispatch, the resident set equals the traced set and
@@ -296,7 +375,11 @@ later batch — and assert the picture moves with them, plus a fourth that loads
 the city, evicts four fifths of it with the render loop stopped so the repack can
 be observed, and requires the mask to come back the same to the precision the
 sampler reports — lit and ao rounded to three decimals, alphaMin exact — not a
-byte-for-byte claim about the texture), the sourced-asset
+byte-for-byte claim about the texture), and a ninth that reads the FRAME instead
+of the mask: the same scene drawn to a 320×240 target with the composite armed
+and then disarmed, where the shadowed point's 3×3-patch luminance has to drop by
+more than 12/255 and a sunlit control point has to come back unchanged
+(|delta| ≤ 1, expected exactly 0, since `mix(x, y, 0)` is x), the sourced-asset
 loader (a GLB decodes, its relative texture resolves, scale lands in metres, a
 sinking model is seated, its collider stops the player at face + radius, clear
 removes mesh and collider together, the parse cache holds, a failed load is not
@@ -375,7 +458,8 @@ verticality** (done, step 6 below) → **interior lighting** (done, step 7 below
 below) → **lighting density** (done, step 9 below) → **gravity, jumping and
 falling** (done, step 10 below) → **the asset pipeline** (done, step 11 below) →
 **the WebGPU renderer** (done, step 12 — *Lighting & shadows* above) → **ray-traced
-shadows** (step 13, next) → sourced-asset dressing.
+shadows** (done, steps 13a/13b — *Lighting & shadows* above) → sourced-asset
+dressing.
 
 The asset pipeline came next because sourced-asset dressing is not actionable
 without it. Three blockers were checked against the repo before starting; all

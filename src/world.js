@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { MeshLambertNodeMaterial } from 'three';
+import { TracedLambertNodeMaterial } from './tracedmask.js';
 import {
   fwidth,
   float,
@@ -47,10 +47,11 @@ const vnoise = (p) => {
   );
 };
 
-// The ground is a single quad. It uses MeshLambertNodeMaterial (lit by the sun +
-// hemisphere, receives shadows) with the procedural grain + optional grid built
-// as nodes on its colorNode, so it keeps its one draw call and its one material
-// while reacting to light like every other surface.
+// The ground is a single quad. It uses TracedLambertNodeMaterial (src/tracedmask.js:
+// a MeshLambertNodeMaterial whose lighting model scales the sun term by the
+// traced mask's R and the hemisphere fill by its G) with the procedural grain +
+// optional grid built as nodes on its colorNode, so it keeps its one draw call
+// and its one material while reacting to light like every other surface.
 //
 // WHY NODES RATHER THAN onBeforeCompile: WebGPURenderer never calls that hook —
 // the string does not occur anywhere in three.webgpu.js — so the GLSL injection
@@ -124,7 +125,7 @@ export function createWorld(scene) {
     uGridOn.mul(line).mul(oneMinus(smoothstep(60, 240, viewDepth))).mul(0.85)
   );
 
-  const material = new MeshLambertNodeMaterial({
+  const material = new TracedLambertNodeMaterial({
     color: WORLD.groundColor, // the graph above starts from it (materialColor)
     fog: true,
   });

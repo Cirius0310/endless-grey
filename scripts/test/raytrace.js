@@ -5,14 +5,25 @@
  * sees the texel, G = the fraction of the hemisphere unoccluded within 1 m).
  *
  * WHAT IS READ HERE AND HOW
- * Nothing samples the mask yet — that is step 13b — so the only way to see it
- * is the readback the pass exposes: `readMaskAsync(x, y, w, h)` goes through
- * `backend.copyTextureToBuffer`, which pads the row stride to 256 B, maps a
- * COPY_DST|MAP_READ buffer and resolves with a tightly packed RGBA Uint8Array.
- * It needs no presentation, so it works headlessly under either renderer.
- * Row 0 is the TOP of the image (NDC y = +1), which is how the shader lays the
- * texels out, so a world point becomes a pixel with
+ * Two ways, and the last test in the group uses the second. The mask itself is
+ * read through the pass's own readback: `readMaskAsync(x, y, w, h)` goes
+ * through `backend.copyTextureToBuffer`, which pads the row stride to 256 B,
+ * maps a COPY_DST|MAP_READ buffer and resolves with a tightly packed RGBA
+ * Uint8Array. It needs no presentation, so it works headlessly under either
+ * renderer. Row 0 is the TOP of the image (NDC y = +1), which is how the shader
+ * lays the texels out, so a world point becomes a pixel with
  * `px = (ndc.x * 0.5 + 0.5) * W`, `py = (0.5 - ndc.y * 0.5) * H`.
+ *
+ * The composite test (step 13b) reads the rendered FRAME instead: the page's
+ * own scene and camera drawn to a small offscreen target and read back with
+ * `readRenderTargetPixelsAsync` — the mechanism scripts/test/interior-light.js
+ * established for this suite (three.webgpu.js:25808; the 256-byte row padding
+ * is stripped at :41595 and the layout is top-to-bottom, the same row 0 = NDC
+ * +1 convention as the mask). The mask is screen-space and `screenUV`
+ * normalizes by the CURRENT target's size (three.tsl.js:16420-16424), so the
+ * uv a fragment reads is a pure function of its NDC: the mask traced for the
+ * 800x600 page stays aligned with a 320x240 target drawn by the same camera,
+ * which is what makes a small, fast target a valid witness of the composite.
  *
  * THE SYNTHETIC WORLD, AND THE ARITHMETIC THAT PLACES ITS SAMPLES
  * One box and the ground quad is the smallest scene in which "shadowed", "open"
@@ -884,6 +895,156 @@ export default {
       // inside NDC for `identical` to mean twenty-five distinct places.
       const onscreen = Object.values(out.before.points).every((p) => Math.abs(p.ndc[0]) <= 1 && Math.abs(p.ndc[1]) <= 1);
       return ran && repacked && exact && sampled && identical && inside && onscreen && out.cleared ? true : out;
+    });
+
+    // --- step 13b: the composite itself ---------------------------------------
+    //
+    // Every test above reads the MASK. This one reads the FRAME: the page's own
+    // scene and camera drawn to a small offscreen target, with the traced mask
+    // active and with the composite disarmed, and the two pixel sets compared
+    // at the same two points the group's first test proved the geometry for.
+    // The box is addBox(0, -7, 2, 2, 3) — x ∈ [-1, 1], z ∈ [-8, -6], y ∈ [0, 3] —
+    // and the sun at az 180 / el 60 travels (0, -0.866, +0.5), so its shadow
+    // reaches 3/tan(60°) = 1.73 m past the +Z face: z ∈ [-6, -4.27]. The shadow
+    // sample [0, 0, -5] sits inside that strip; the control [2.5, 0, -5] is
+    // 1.5 m to the side, and the sun has no x-component, so no ray from it can
+    // ever reach the box and its mask texel reads 1.0 in both channels.
+    //
+    // WHY A 320x240 TARGET AND NOT THE CANVAS
+    // The mask is screen-space and screenUV normalizes by the CURRENT render
+    // target's size (three.tsl.js:16420-16424), so the uv a fragment reads is a
+    // pure function of its NDC — the mask traced for the 800x600 page stays
+    // aligned with a 320x240 target drawn by the same camera. The readback is
+    // the suite's established one (scripts/test/interior-light.js):
+    // readRenderTargetPixelsAsync, top-to-bottom, row padding stripped. The
+    // page's own loop may re-render the scene into the target at an await point
+    // — same scene, same camera, same uniforms — and the queue is FIFO, so the
+    // readback still sees the pixels this test's render submitted.
+    //
+    // WHAT EACH DIRECTION PROVES
+    // on: shadows on, the pass dispatched twice after the scene settled, so
+    // uTraced = 1 (main.js writes it from raytrace.enabled every frame) and the
+    // shadow pixel carries the mask's R/G. off: DEBUG.setShadows(false) — the
+    // existing knob — and the wait is on the pass REPORTING disabled, which
+    // main.js polls in the same frame callback that writes the composite's
+    // toggle, so observing it from a timeout means uTraced = 0 is committed.
+    // mix(x, y, 0) is exactly x, so the control must come back unchanged and
+    // the shadow pixel must not.
+    test('composite: the traced mask darkens the shadowed pixel and leaves the sunlit control untouched', async () => {
+      const r = await ev(async () => {
+        const THREE = await import('three');
+        const RT = __dev.raytrace;
+        __dev.solids.clear();
+        __dev.solids.addBox(0, -7, 2, 2, 3);
+        // Self-sufficiency, with the same pair the occupancy witness uses. The
+        // static half is synced HERE and not left to src/main.js's caster-count
+        // gate, which only fires when the count MOVES: the witnesses above each
+        // put one box through the real API and leave it, so the gate walks in at
+        // 1 === 1 and never rebuilds, and the frames below would trace whatever
+        // static half an earlier test happened to leave. This one is the same
+        // 2 x 2 x 3 box in the same lane, so the count is unchanged — 14 static
+        // triangles, 2 ground + 12 box — and the scene is ours either way.
+        const ground = __dev.world.ground;
+        RT.syncStatic(ground, __dev.solids.casters);
+        __dev.player.teleport(0, 0, 0);
+        __dev.player.setLook(0, (-25 * Math.PI) / 180);
+        DEBUG.setSun(180, 60);
+        DEBUG.setShadows(true);
+        const before = RT.stats();
+        const t0 = performance.now();
+        let waited = 0;
+        while (waited < 8000) {
+          if (RT.stats().dispatches >= before.dispatches + 2) break;
+          await new Promise((res) => setTimeout(res, 40));
+          waited = performance.now() - t0;
+        }
+        const W = 320;
+        const H = 240;
+        const rt = new THREE.WebGLRenderTarget(W, H);
+        const shoot = async () => {
+          __dev.renderer.setRenderTarget(rt);
+          __dev.renderer.render(__dev.scene, __dev.camera);
+          const buf = await __dev.renderer.readRenderTargetPixelsAsync(rt, 0, 0, W, H);
+          __dev.renderer.setRenderTarget(null);
+          return buf;
+        };
+        const on = await shoot();
+        DEBUG.setShadows(false);
+        const t1 = performance.now();
+        let waitedOff = 0;
+        while (waitedOff < 5000 && RT.stats().enabled !== false) {
+          await new Promise((res) => setTimeout(res, 40));
+          waitedOff = performance.now() - t1;
+        }
+        const off = await shoot();
+        // Captured BEFORE restoring the toggle: st.enabled is the off-state
+        // witness the assertion below asks for.
+        const st = RT.stats();
+        DEBUG.setShadows(true); // leave the group where it found it
+        rt.dispose();
+        // AGENTS.md: a test that builds a world tears it down. No city to
+        // clear, so the dirt is this test's box: clear() empties the live
+        // caster array in place. The syncStatic after it is a no-op while the
+        // pass is disarmed — setEnabled runs in main.js's frame loop, not
+        // DEBUG.setShadows — so the count gate frees the static half a frame
+        // later (0 !== 1, shadowsOn true); the call stays for the armed case.
+        __dev.solids.clear();
+        RT.syncStatic(ground, __dev.solids.casters);
+        // Project with the page camera and average a 3x3 patch: the mask's
+        // bilinear sample already softens the silhouette by 1.4-2 screen px,
+        // and one exact texel can land on that soft edge — the patch is what
+        // keeps a half-pixel drift from reading as a wrong answer.
+        const cam = __dev.camera;
+        cam.updateMatrixWorld();
+        const sample = (buf, p) => {
+          const v = cam.position.clone();
+          v.set(p[0], p[1], p[2]).project(cam);
+          const qx = Math.round((v.x * 0.5 + 0.5) * W);
+          const qy = Math.round((0.5 - v.y * 0.5) * H);
+          let s = 0;
+          let n = 0;
+          for (let dy = -1; dy <= 1; dy++) {
+            for (let dx = -1; dx <= 1; dx++) {
+              const x = Math.max(0, Math.min(W - 1, qx + dx));
+              const y = Math.max(0, Math.min(H - 1, qy + dy));
+              const i = (y * W + x) * 4;
+              s += buf[i] + buf[i + 1] + buf[i + 2];
+              n += 3;
+            }
+          }
+          return { lum: +(s / n).toFixed(2), ndc: [+v.x.toFixed(3), +v.y.toFixed(3)], px: [qx, qy] };
+        };
+        return {
+          webgpu: __dev.backend.isWebGPUBackend === true,
+          dispatched: st.dispatches - before.dispatches,
+          staticTris: st.staticTris,
+          enabledOff: st.enabled,
+          waitedOn: Math.round(waited),
+          waitedOff: Math.round(waitedOff),
+          on: { shadow: sample(on, [0, 0, -5]), control: sample(on, [2.5, 0, -5]) },
+          off: { shadow: sample(off, [0, 0, -5]), control: sample(off, [2.5, 0, -5]) },
+        };
+      });
+      const inFrame = [r.on.shadow, r.on.control, r.off.shadow, r.off.control].every(
+        (q) => Math.abs(q.ndc[0]) < 0.95 && Math.abs(q.ndc[1]) < 0.95
+      );
+      // 12/255 is the floor for "the composite did something": the sun at
+      // intensity 2.2 against a hemisphere at 1.0 means the shadow pixel loses
+      // most of its direct light when the mask's R goes to ~0 there, so the
+      // floor only asks the drop to clear quantization, not to match a
+      // predicted photometry. The control sits where the mask reads 1.0 in both
+      // channels and mix(x, y, 0) is exactly x, so it must come back unchanged
+      // — any move means the toggle leaked into pixels it should not touch.
+      return r.webgpu &&
+        r.dispatched >= 2 &&
+        r.staticTris === 14 &&
+        r.enabledOff === false &&
+        inFrame &&
+        r.off.shadow.lum > 0 &&
+        r.on.shadow.lum < r.off.shadow.lum - 12 &&
+        Math.abs(r.on.control.lum - r.off.control.lum) <= 1
+        ? true
+        : r;
     });
   },
 };

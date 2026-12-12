@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { MeshLambertNodeMaterial } from 'three';
+import { TracedLambertNodeMaterial } from './tracedmask.js';
 import { attribute, uniform } from 'three/tsl';
 import { mergeGeometries } from './merge.js';
 import { buildBuildingGeometry } from './facade.js';
@@ -25,8 +25,10 @@ import { buildBuildingGeometry } from './facade.js';
  * spiked one.
  *
  * THE MATERIAL IS SHARED, NOT PER-CHUNK
- * One MeshLambertNodeMaterial instance is reused by every chunk mesh in the
- * scene. Both reasons are about cost at the moment chunks stream in:
+ * One TracedLambertNodeMaterial instance (src/tracedmask.js: a
+ * MeshLambertNodeMaterial whose lighting model scales the sun and fill terms by
+ * the traced mask) is reused by every chunk mesh in the scene. Both reasons are
+ * about cost at the moment chunks stream in:
  *   - three keys its program cache on the material, so sharing keeps one
  *     compiled node program for the whole city instead of one per resident
  *     chunk — and a node program is a WGSL compile, which is slower than the
@@ -97,13 +99,14 @@ export function getEmisLevel() {
 }
 
 /**
- * The city massing material: vertex-colored, lit, and carrying the interior
- * emissive channel as a node graph. Create one per scene and share it.
+ * The city massing material: vertex-colored, lit, carrying the interior
+ * emissive channel as a node graph, and scaled by the traced mask like the
+ * ground is (src/tracedmask.js). Create one per scene and share it.
  */
 export function createMassingMaterial() {
   // The facade detail rides vertex colors (src/facade.js); the material tints
   // nothing itself, so the attribute is the color.
-  const material = new MeshLambertNodeMaterial({ vertexColors: true });
+  const material = new TracedLambertNodeMaterial({ vertexColors: true });
   // Interior fixtures (step 7): the per-vertex level times the shared colour.
   // The node is read in the fragment stage, where `attribute('emis')` builds
   // its own varying (three.tsl.js:12194) — the vertex→fragment leg the GLSL

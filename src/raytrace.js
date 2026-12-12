@@ -7,22 +7,26 @@ import * as THREE from 'three';
  * One compute dispatch per frame writes a screen-space mask — R = the fraction
  * of the sun's disc that sees this texel, G = the fraction of the hemisphere
  * that is unoccluded inside `AO_RADIUS` — by tracing rays against a BVH built on
- * the CPU over the geometry that is resident right now. Nothing samples the
- * mask yet: reading it into the materials is step 13b. What lands here is the
- * pass, its lifecycle against the streaming layer, its counters, and the
+ * the CPU over the geometry that is resident right now. Step 13b reads it:
+ * src/tracedmask.js samples it per fragment by screenUV and scales the sun and
+ * fill terms of the ground and massing materials by R and G. What lands here is
+ * the pass, its lifecycle against the streaming layer, its counters, and the
  * readback the tests measure.
  *
  * WHAT IS TRACED, AND WHAT IS NOT
  * Three sources feed the acceleration structure: the ground quad (src/world.js,
  * rewritten in place as the player walks), the hand-placed solid casters
  * (src/solids.js `casters`), and the chunk meshes the streaming layer has
- * resident (`stream.group.children`). Props are NOT traced in this step: a GLB
- * instance is in none of those three lists — it belongs to src/props.js and is
- * never added to `solids` or to the stream group — so a prop neither blocks the
- * sun nor occludes ambient light until 13b puts it in one of them. That is a
- * gap in the picture, not a bug in the pass, and it is the reason the mask is
- * not composited yet: a street with traced building shadows and untraced cars
- * under them is worse than no mask at all.
+ * resident (`stream.group.children`). Props are NOT traced, before 13b or in
+ * it: a GLB instance is in none of those three lists — it belongs to
+ * src/props.js and is never added to `solids` or to the stream group — so a
+ * prop neither blocks the sun nor occludes ambient light, and src/tracedmask.js
+ * leaves the prop material unmodulated to match: a prop is lit as if nothing
+ * existed, in shadow or out. Modulating it against a mask that never traced it
+ * would be worse in both directions — a car in open sun with a shadowed
+ * facade behind it would darken, and the car's own shadow on the street would
+ * never appear — so the gap stays visible and closing it means putting props
+ * in one of the three lists above, not sampling harder.
  *
  * WHY RAW WGSL AND NOT TSL
  * `computeAsync` is not usable on this renderer: it threw `RangeError` out of
@@ -49,8 +53,11 @@ import * as THREE from 'three';
  *   hit — (visibility, ao, 0, 255)
  *   sky — (1, 1, 0, 0)
  * Alpha is the "is there a surface here" flag: it is what separates "traced a
- * ground texel that happens to be lit" from "traced nothing", and it is the
- * matte a later composite needs. Row 0 is the TOP of the image (NDC y = +1),
+ * ground texel that happens to be lit" from "traced nothing". The step-13b
+ * composite does not read it — sky texels carry R = G = 1 (the store above
+ * writes (1, 1, 0, 0)), so they modulate nothing on their own and no matte is
+ * needed for them — and it stays for whatever later wants one. Row 0 is the
+ * TOP of the image (NDC y = +1),
  * which is how the readback is laid out, so a world point projected with
  * `vector.project(camera)` lands at `py = (0.5 - ndc.y * 0.5) * maskHeight`.
  *
@@ -76,8 +83,9 @@ const LEAF_SIZE = 8;
  * RADIUS is 0.266° = 0.00465 rad. A point light gives every surface the same
  * hard edge; this is the difference between a shadow with a penumbra and one
  * without, and it is why the sun sample is a cone and not a direction. A
- * uniform rather than a shader constant because step 13b puts a console knob on
- * it, and a wide-disc debug view wants it changed at runtime.
+ * per-frame uniform element (uniformData[19]) rather than a shader constant, so
+ * a wide-disc debug view can change it at runtime without recompiling the
+ * pipeline — the console knob that was to drive it did not land in step 13b.
  */
 const SUN_DISC_RAD = 0.00465;
 
@@ -154,10 +162,12 @@ const STACK_DEPTH = 32;
  * the queue holds nothing but this pass: 1280×720 costs 30.7-32.4 ms per
  * dispatch, 640×360 costs 12.8-13.7 ms, 320×180 costs 10.6 ms — against 0.5 ms
  * for the frame's own draws. 1280×720 is nearly twice the 16.7 ms 60 fps budget
- * on its own, before anything else is drawn, and nothing samples the mask yet
- * (step 13b), so the interim default cannot be spending the frame. 640×360 is
- * the highest of the three that fits, at 77-82% of the budget for a pass that
- * currently buys no visible pixels.
+ * on its own, before anything else is drawn. Step 13b turned this from an
+ * interim measurement into a live trade: the mask buys visible pixels now
+ * (src/tracedmask.js samples it per fragment), so 640×360 is not a placeholder
+ * that "cannot be spending the frame" — it is the highest of the three that
+ * fits at all, at 77-82% of the budget, and the traced picture is what that
+ * fraction buys.
  *
  * Raising it later is a measurement, not a guess, and the shape of the curve is
  * the reason: 16× the texels cost 2.9× the time (10.6 → 30.7 ms from 320×180 to
@@ -1110,8 +1120,8 @@ export function createRaytrace({ renderer, camera, lighting }) {
    * generation of churn the threshold is crossed in depends on the machine — and
    * the spread inside one run is the bracket rather than the copy: compact()
    * times itself across onSubmittedWorkDone, so whatever the render queue already
-   * holds is inside the number, the same reason stats().ms reads 119 ms while a
-   * dispatch costs 9.4.
+   * holds is inside the number, the same reason stats().queueMs reads 119 ms
+   * while a dispatch costs 9.4.
    *
    * The triangle soup is position-independent, so it moves with one
    * copyBufferToBuffer per slot and never touches the CPU. The node payload is
@@ -1407,10 +1417,19 @@ export function createRaytrace({ renderer, camera, lighting }) {
     const [w, h] = maskSizeFor();
     if (maskTexture && w === maskW && h === maskH) return;
     if (maskTexture) {
-      // Freeing is the backend's job, not Texture.dispose()'s: the GPU texture
-      // lives behind backend.get(handle), and destroyTexture is the documented
-      // way to release it (vendor/three.webgpu.js:51178).
-      backend.destroyTexture(maskTexture);
+      // Deferred, for the reason retire() gives for buffers: a submitted
+      // dispatch or the frame's draws may still reference the old view, and
+      // GPUTexture.destroy() is immediate (vendor/three.webgpu.js:41216). Since
+      // step 13b the mask is sampled by every ground and massing fragment every
+      // frame, so the window for a use-after-free is the whole frame, not just
+      // the dispatch. Freeing is the backend's job, not Texture.dispose()'s:
+      // destroyTexture is the documented way to release the GPU texture
+      // (:51178).
+      const old = maskTexture;
+      device.queue
+        .onSubmittedWorkDone()
+        .then(() => backend.destroyTexture(old))
+        .catch(() => {});
     }
     maskW = w;
     maskH = h;
@@ -1423,11 +1442,28 @@ export function createRaytrace({ renderer, camera, lighting }) {
     // shader's declared rgba8unorm is a pipeline validation error, not a
     // colour cast.
     maskTexture.colorSpace = THREE.NoColorSpace;
-    // The rest is what createTexture already grants for a StorageTexture:
+    // And off rather than left on: Texture defaults generateMipmaps to true
+    // (vendor/three.core.js:7480), so the manager below would allocate a full
+    // mip chain the compute shader never writes — the dispatch only ever
+    // touches level 0, and a sampled upper level would read zero-filled texels.
+    // The composite samples with LinearFilter and never minifies into a mip
+    // anyway (vendor/three.webgpu.js:52867, :52874).
+    maskTexture.generateMipmaps = false;
+    // Created through the TEXTURE manager, not backend.createTexture directly:
+    // step 13b binds this texture in a node material, and the binding path
+    // calls Textures.updateTexture on it (vendor/three.webgpu.js:8980), which
+    // for a StorageTexture runs backend.createTexture again — and
+    // textureUtils.createTexture throws 'Texture already initialized' when the
+    // backend's own map already holds it (:41041-41051). The manager and the
+    // backend keep separate WeakMaps, so creating behind the manager's back is
+    // exactly that collision. Going through the manager makes it the one
+    // creator; what it grants is the same set the direct call granted —
     // STORAGE_BINDING because isStorageTexture is set (:41107), and
-    // COPY_DST|COPY_SRC unconditionally, which is what the readback needs. No
-    // descriptor of ours to keep in step with the shader.
-    backend.createTexture(maskTexture, { width: w, height: h });
+    // TEXTURE_BINDING|COPY_DST|COPY_SRC unconditionally (:41104), the last
+    // three being what the readback and the fragment-stage sample need.
+    // getSize reads the {width, height} image a StorageTexture carries
+    // (:10641-10647), so the allocation is the same one.
+    renderer._textures.updateTexture(maskTexture);
     maskView = backend.get(maskTexture).texture.createView();
     bindGroup = null;
   }
@@ -1575,11 +1611,12 @@ export function createRaytrace({ renderer, camera, lighting }) {
   function syncStatic(ground, casters) {
     if (!initialised || !ground) return;
     // Same rule as syncChunks: a disabled pass pays no build and no upload,
-    // halted or not. Note what a skipped call costs: main.js still advances
-    // its caster-count gate past it, so a caster change that lands while the
-    // pass is off is not retried when the pass comes back on — the static half
-    // stays as it was. Nothing samples the mask until step 13b, and the next
-    // caster change after that rebuilds it.
+    // halted or not. What a skipped call costs changed in step 13b: the mask is
+    // sampled every frame now, so a static half that stays stale stays visibly
+    // stale — a removed box keeps casting its traced shadow. src/main.js holds
+    // its caster-count gate back while the pass is disabled so the page's own
+    // path cannot lose the rebuild, but a direct caller that syncStatics while
+    // disabled still does.
     if (!enabled) return;
     // Same rule as syncChunks — a rebuild writes into the arenas a compaction is
     // replacing — but this one cannot just be skipped: src/main.js only calls
@@ -1660,8 +1697,8 @@ export function createRaytrace({ renderer, camera, lighting }) {
   }
 
   /**
-   * One dispatch. Called before renderer.render(), so the mask a step-13b
-   * composite reads is the one this frame's camera produced.
+   * One dispatch. Called before renderer.render(), so the mask the composite
+   * (src/tracedmask.js) reads is the one this frame's camera produced.
    */
   function updateFrame() {
     if (!initialised) return;
@@ -1670,8 +1707,9 @@ export function createRaytrace({ renderer, camera, lighting }) {
     // allocation path — it snapshots the live slots, and a syncStatic mid-flight
     // is not a settled set). While one is in flight the arenas, the root list and
     // the bind group are all being replaced, so the dispatch is skipped; the
-    // skipped frame keeps the previous mask, and nothing samples the mask until
-    // step 13b.
+    // skipped frame keeps the previous mask, which the composite then samples one
+    // frame late — a single-frame artifact riding inside the compaction's own
+    // hitch, and one the composite has no way to tell from a fresh mask.
     pumpCompact();
     if (pendingStatic && !compacting) {
       // syncStatic was called while a compaction was in flight and deferred. It
@@ -1681,7 +1719,9 @@ export function createRaytrace({ renderer, camera, lighting }) {
       // this frame drops the rebuild instead of deferring it once more:
       // syncStatic returns at its `!enabled` guard and the static half stays as
       // it was — the same loss the caster change documented at that guard costs,
-      // and harmless for the same reason, nothing sampling the mask until 13b.
+      // and since step 13b a visible one: the mask is sampled every frame, so a
+      // stale static half keeps tracing geometry that is no longer there until
+      // the next caster change.
       const retry = pendingStatic;
       pendingStatic = null;
       syncStatic(retry.ground, retry.casters);
@@ -1755,8 +1795,8 @@ export function createRaytrace({ renderer, camera, lighting }) {
     // Midtown set resident (2.03 M tris) it read 447-463 ms, while the dispatch
     // alone, measured with the render loop stopped so nothing else is in the
     // queue, was 30.7-32.4 ms. The gap is the backlog a 60 fps loop builds when
-    // a frame submits more work than the GPU drains, so read stats().ms as "the
-    // queue is behind", never as the cost of one mask.
+    // a frame submits more work than the GPU drains, so read stats().queueMs as
+    // "the queue is behind", never as the cost of one mask.
     if (dispatches % SAMPLE_EVERY === 0) {
       const start = performance.now();
       device.queue
@@ -1775,7 +1815,12 @@ export function createRaytrace({ renderer, camera, lighting }) {
     return {
       enabled,
       dispatches,
-      ms: Number(gpuMs.toFixed(3)),
+      // Named for what it brackets: everything queued so far — the tail of the
+      // previous frame's render and any backlog — sampled on every 30th
+      // dispatch, not the cost of one mask. It read 119.2 ms while the dispatch
+      // alone measured 9.425 ms with the loop stopped; `submitMs` is the
+      // dispatch's own CPU-side cost.
+      queueMs: Number(gpuMs.toFixed(3)),
       submitMs: Number(submitMs.toFixed(3)),
       chunks: slots.size,
       tris,
@@ -1830,5 +1875,17 @@ export function createRaytrace({ renderer, camera, lighting }) {
     updateFrame,
     stats,
     readMaskAsync,
+    // Both change without the caller's knowledge, so src/main.js re-reads them
+    // every frame: ensureMask recreates the texture when the viewport aspect
+    // moves the mask size, and `enabled` is the pass's real state — the master
+    // flag AND initialised AND not budget-halted — which is what the composite's
+    // toggle has to follow for a halted pass not to keep applying a frozen mask
+    // to a moving camera.
+    get maskTexture() {
+      return maskTexture;
+    },
+    get enabled() {
+      return enabled;
+    },
   };
 }

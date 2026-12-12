@@ -12,6 +12,7 @@ import { createUI } from './ui.js';
 import { createMenu } from './menu.js';
 import { createDevConsole } from './console.js';
 import { createRaytrace } from './raytrace.js';
+import { setTracedMaskEnabled, setTracedMaskTexture } from './tracedmask.js';
 import * as audio from './audio.js';
 import { loadSettings } from './settings.js';
 
@@ -88,14 +89,15 @@ player.canLock = () => !devconsole.visible; // console owns the mouse while open
 // because it reads three owners (the chunk meshes, the static solids, the sun)
 // that no one module holds.
 //
-// INTERIM INTENT, ON PURPOSE: the pass is ON by default — `lighting.shadowsOn`
-// starts true, so setEnabled below switches it on the first frame — and it costs
-// 12.8-13.7 ms per dispatch at the 640x360 mask cap, which is 77-82% of the
-// 16.7 ms a 60 fps frame has. Nothing samples the mask yet: step 13b is the
-// composite that reads it. It is left on rather than gated so that the frame
-// budget, the arena occupancy and the per-chunk build cost are measured with the
-// work actually running, instead of being re-measured in 13b against a different
-// baseline. The cost is real and it is the reason 13b has to composite cheaply.
+// The pass is ON by default — `lighting.shadowsOn` starts true, so setEnabled
+// below switches it on the first frame — and it costs 12.8-13.7 ms per dispatch
+// at the 640x360 mask cap, which is 77-82% of the 16.7 ms a 60 fps frame has.
+// It was left on rather than gated through step 13a so that the frame budget,
+// the arena occupancy and the per-chunk build cost were measured with the work
+// actually running; step 13b landed the composite that reads it
+// (src/tracedmask.js — the ground and the massing materials sample the mask per
+// fragment, fed by the two calls in the loop below), so the cost now buys the
+// traced picture it was measured for.
 const raytrace = createRaytrace({ renderer, camera, lighting });
 raytrace.init();
 // Enable before the first sync: both syncs early-return while the pass is
@@ -303,17 +305,37 @@ renderer.setAnimationLoop(() => {
   // frame correct — enable -> sync -> updateFrame means the resident set is
   // diffed into the arenas before the frame submits, never a frame late.
   raytrace.setEnabled(lighting.shadowsOn);
-  // Before render(), so the mask a step-13b composite reads belongs to the
-  // camera of this frame. Queued ahead of the frame's draws on the same queue.
+  // Step 13b, the composite's toggle: it follows the pass's REAL enabled state,
+  // not the master flag — a halted pass (budgetExceeded) or a WebGL2 fallback
+  // leaves enabled false, and a frozen screen-space mask applied to a moving
+  // camera is worse than no mask. uTraced = 0 makes the factors
+  // mix(1, mask, 0) = 1 exactly, so the world renders as if the mask did not
+  // exist (three.webgpu.js WGSL mix semantics; src/tracedmask.js).
+  setTracedMaskEnabled(raytrace.enabled);
+  // Before render(), so the mask the composite reads belongs to the camera of
+  // this frame. Queued ahead of the frame's draws on the same queue.
   raytrace.syncChunks(stream.group.children);
   // The mesh list, not solids.count: an invisible box adds a collider without a
   // mesh and clearBlock() drops a collider without a mesh, so `count` moves for
-  // changes the subtree cannot see.
-  if (solids.casters.length !== casterCount) {
+  // changes the subtree cannot see. The enabled term holds the count back while
+  // the pass is off: syncStatic early-returns then, and advancing the gate past
+  // it would drop the rebuild — and since step 13b the mask is sampled every
+  // frame, so a dropped rebuild is a shadow that never lifts until the next
+  // caster change.
+  if (solids.casters.length !== casterCount && raytrace.enabled) {
     raytrace.syncStatic(world.ground, solids.casters);
     casterCount = solids.casters.length;
   }
   raytrace.updateFrame();
+  // The composite's mask handle, read AFTER updateFrame on purpose: that is
+  // where ensureMask runs, and on a resize it recreates the texture there and
+  // queues the old one's destroy (src/raytrace.js). Reading the handle before
+  // the call would leave this frame's render sampling the texture that is
+  // about to be destroyed; reading it after, the binding swaps to the new
+  // texture (three.webgpu.js:27679) before render() submits. On every other
+  // frame this is the same object and the binding's reference compare swallows
+  // it.
+  setTracedMaskTexture(raytrace.maskTexture);
   renderer.render(scene, camera);
   debug.tick(dt);
   ui.tick(dt);

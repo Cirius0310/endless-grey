@@ -93,6 +93,18 @@ const browser = await puppeteer.launch({
     // while DEBUG.stats() still cheerfully reports fps 54 / drawCalls 20 with
     // two `OperationError: Instance dropped in popErrorScope`. With the pair the
     // canvas presents: meanLuminance 182.38, nonZeroBytes 131072.
+    //
+    // What this flag set does NOT get is the traced mask's readback. Measured:
+    // with the city loaded the WebGPU canvas presents and the compute dispatches
+    // run, but raytrace's readMaskAsync (backend.copyTextureToBuffer +
+    // mapAsync) never resolves — 8/8 probe reads TIMEOUT at 3 s each, at both
+    // 800x600 and 1280x720. The same build reads the mask back fine under the
+    // suite's HARDWARE flags (scripts/test/harness.js:73-79), where the
+    // raytrace group is green. The flags above stay anyway: the composited
+    // page.screenshot is the one thing shot.js needs, and HARDWARE makes it
+    // black (meanLum 9.26, measured in harness.js's own comment above
+    // HARDWARE). Anyone diagnosing mask readback should drive the suite's page,
+    // not shot.js.
     '--use-gl=angle',
     '--use-angle=gl',
     '--hide-scrollbars',
